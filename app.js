@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.1.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
+/* 溪寒灯谜 v2.2.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）。无闯关计分。 */
 (function () {
 "use strict";
@@ -30,7 +30,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.1.1";
+var VER = "2.2.0";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -1053,39 +1053,105 @@ var PROVIDERS = [
   { id: "glm", name: "智谱 GLM", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash", cors: true, note: "glm-4-flash 有免费额度" },
   { id: "spark", name: "讯飞星火", baseUrl: "https://spark-api-open.xf-yun.com/v1", model: "generalv3.5", cors: false, note: "模型名以讯飞控制台为准，可改；建议走代理" },
   { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", cors: true, note: "需能访问 OpenAI 的网络" },
+  { id: "mclaw", name: "移动云 MClaw", baseUrl: "https://ai.yun.139.com/api/llm/102001/v1", model: "huoshan_glm_5_3", cors: false, note: "非官方接口，Key 以移动云盘为准；直连跨域，默认代理模式；模型名可改" },
   { id: "custom", name: "自定义（OpenAI 兼容接口）", baseUrl: "", model: "", cors: false, note: "填任意兼容 /chat/completions 的服务" }
 ];
-function llmCfg() { return store("dengmi_llm") || { provider: "deepseek", baseUrl: PROVIDERS[0].baseUrl, model: PROVIDERS[0].model, key: "", mode: "direct" }; }
+function providerName(id) {
+  var p = PROVIDERS.filter(function (x) { return x.id === id; })[0];
+  return p ? p.name : id;
+}
+/* 多配置存储 dengmi_llms {list,currentId}；旧单配置 dengmi_llm 自动迁移为第一条 */
+function llmStore() {
+  var st = store("dengmi_llms");
+  if (st && Array.isArray(st.list)) return st;
+  var old = store("dengmi_llm");
+  if (old && (old.key || old.baseUrl)) {
+    var item = { id: "c" + Date.now(), name: providerName(old.provider) || "我的配置",
+                 provider: old.provider || "custom", baseUrl: old.baseUrl || "",
+                 model: old.model || "", key: old.key || "", mode: old.mode || "direct" };
+    st = { list: [item], currentId: item.id };
+    store("dengmi_llms", st);
+    return st;
+  }
+  return { list: [], currentId: "" };
+}
+function saveLlmStore(st) {
+  store("dengmi_llms", st);
+  var cur = st.list.filter(function (x) { return x.id === st.currentId; })[0] || st.list[0];
+  if (cur) store("dengmi_llm", { provider: cur.provider, baseUrl: cur.baseUrl, model: cur.model, key: cur.key, mode: cur.mode });
+  else { try { localStorage.removeItem("dengmi_llm"); } catch (e) {} }
+}
+function llmCfg() {
+  var st = llmStore();
+  var cur = st.list.filter(function (x) { return x.id === st.currentId; })[0] || st.list[0];
+  return cur || { provider: "deepseek", baseUrl: PROVIDERS[0].baseUrl, model: PROVIDERS[0].model, key: "", mode: "direct" };
+}
+/* 测试/调用失败分类提示 */
+function llmErrHint(err, cfg) {
+  var m = String((err && err.message) || err || "");
+  if (/Failed to fetch|NetworkError|Load failed|network/i.test(m))
+    return cfg.mode === "direct"
+      ? "浏览器直连被跨域（CORS）拦截或网络不通。把调用模式改成「代理」再试（移动云等多数接口必须走代理）。"
+      : "经本站代理仍连不上：检查网络，或接口地址是否可达。";
+  if (/资源不存在|404|not found|no such/i.test(m))
+    return "接口路径不存在：检查 Base URL 是否完整（常见是少了 /v1，如移动云应为 https://ai.yun.139.com/api/llm/102001/v1），且不要把 /chat/completions 也填进去。";
+  if (/无效的?\s*ApiKey|invalid.*(api.?key|key|token)|unauthorized|401|403|鉴权|认证失败/i.test(m))
+    return "Key 无效或无权限：核对 API Key 是否填对、是否已开通该模型、是否过期。";
+  if (/model.*(not|不存在|invalid)|模型.*(不存在|无效|未开通)|does not exist/i.test(m))
+    return "模型名不存在或未开通：核对模型名拼写（如 huoshan_glm_5_3），或在服务商控制台确认已开通。";
+  if (/429|quota|余额|insufficient|rate limit|限流/i.test(m))
+    return "额度不足或被限流：查余额/免费额度，或稍后再试。";
+  if (/响应不是 JSON/.test(m))
+    return "接口返回的不是 JSON：Base URL 可能填错（应填到 /chat/completions 之前那一段）。";
+  return "检查 Base URL、模型名、Key 与余额后重试。";
+}
 
 function viewSettings() {
   setTitle("模型设置"); navOn("settings");
-  var cfg = llmCfg();
+  var st = llmStore();
+  var editingId = ""; /* 空=新增 */
   app.innerHTML = crumb([["模型设置"]]) + "<h1>大模型接入设置</h1>" +
-    '<p class="lede">本站不绑定任何一家模型：你选渠道、填自己的 API Key，智能作答与 AI 出谜就用你的额度。' +
+    '<p class="lede">本站不绑定任何一家模型：可添加<b>多个渠道配置</b>（各自的 Key），选一条设为当前，智能作答与 AI 出谜就用当前配置的额度。' +
     "<b>Key 只存在你这台设备的浏览器本地（localStorage），不上传本站服务器</b>；代理模式下 Key 经本站 Workers 转发给模型厂商，只过路、不落盘、不记录。</p>" +
+    '<h2>我的配置</h2><div id="cfgList"></div>' +
+    '<h2 id="formTitle">添加新配置</h2>' +
     '<form class="toolbar" id="sf" style="align-items:start">' +
+    '<div class="field grow"><label for="cfgName">配置名称</label><input type="text" id="cfgName" placeholder="如：移动云主力 / DeepSeek 备用"></div>' +
     '<div class="field grow"><label for="prov">渠道</label><select id="prov">' +
-      PROVIDERS.map(function (p) { return '<option value="' + p.id + '"' + (cfg.provider === p.id ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") +
+      PROVIDERS.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + "</option>"; }).join("") +
       '</select><span class="meta" id="provNote"></span></div>' +
-    '<div class="field grow"><label for="baseUrl">接口地址 Base URL</label><input type="text" id="baseUrl" value="' + esc(cfg.baseUrl) + '" placeholder="https://…/v1"></div>' +
-    '<div class="field grow"><label for="model">模型名</label><input type="text" id="model" value="' + esc(cfg.model) + '" placeholder="如 deepseek-chat"></div>' +
-    '<div class="field grow"><label for="key">API Key</label><input type="password" id="key" value="' + esc(cfg.key) + '" placeholder="sk-…" autocomplete="off"></div>' +
+    '<div class="field grow"><label for="baseUrl">接口地址 Base URL</label><input type="text" id="baseUrl" placeholder="https://…/v1"></div>' +
+    '<div class="field grow"><label for="model">模型名</label><input type="text" id="model" placeholder="如 deepseek-chat"></div>' +
+    '<div class="field grow"><label for="key">API Key</label><input type="password" id="key" placeholder="sk-…" autocomplete="off"></div>' +
     '<div class="field"><label for="mode">调用模式</label><select id="mode">' +
-      '<option value="direct"' + (cfg.mode === "direct" ? " selected" : "") + ">直连（浏览器→厂商）</option>" +
-      '<option value="proxy"' + (cfg.mode === "proxy" ? " selected" : "") + ">代理（经本站 Workers）</option></select>" +
+      '<option value="direct">直连（浏览器→厂商）</option>' +
+      '<option value="proxy">代理（经本站 Workers）</option></select>' +
       '<span class="meta">直连失败（跨域）时改代理</span></div>' +
-    '<div class="btnrow" style="margin:0"><button class="btn" type="submit">保存设置</button>' +
+    '<div class="btnrow" style="margin:0"><button class="btn" type="submit" id="saveBtn">保存并设为当前</button>' +
     '<button class="btn plain" type="button" id="testBtn">测试连接</button>' +
-    '<button class="btn plain" type="button" id="clearBtn">清除 Key 与设置</button></div>' +
+    '<button class="btn plain" type="button" id="newBtn">清空表单（新增）</button></div>' +
     '<div class="feedback" id="sfb" style="flex-basis:100%"></div></form>' +
     "<h2>说明</h2><ul class=\"points\">" +
     "<li>没有 Key 也能查：AI 解谜助手的站内检索、方法库、题库都不需要模型。</li>" +
+    "<li>可存多个 Key 轮换：一条额度用完或接口故障时，在上方列表点「设为当前」切换即可。</li>" +
+    "<li>移动云 MClaw 预设地址 https://ai.yun.139.com/api/llm/102001/v1（少 /v1 会报“资源不存在”），直连跨域请用代理模式；非官方接口，Key 以移动云盘为准。</li>" +
     "<li>费用由你所选厂商按其规则计，每次作答/出谜约一次对话调用；建议用免费额度或设消费上限。</li>" +
     "<li>换设备/清浏览器数据后 Key 会消失，需重新填；不要在公共电脑保存 Key。</li></ul>";
   var prov = document.getElementById("prov"), fb = document.getElementById("sfb");
   function note() {
     var p = PROVIDERS.filter(function (x) { return x.id === prov.value; })[0];
     document.getElementById("provNote").textContent = p ? p.note : "";
+  }
+  function fillForm(c) {
+    document.getElementById("cfgName").value = c ? (c.name || "") : "";
+    prov.value = c ? c.provider : "deepseek";
+    document.getElementById("baseUrl").value = c ? c.baseUrl : PROVIDERS[0].baseUrl;
+    document.getElementById("model").value = c ? c.model : PROVIDERS[0].model;
+    document.getElementById("key").value = c ? c.key : "";
+    document.getElementById("mode").value = c ? c.mode : "direct";
+    document.getElementById("formTitle").textContent = c ? "编辑配置：" + (c.name || providerName(c.provider)) : "添加新配置";
+    document.getElementById("saveBtn").textContent = c ? "保存修改" : "保存并设为当前";
+    note();
   }
   prov.onchange = function () {
     var p = PROVIDERS.filter(function (x) { return x.id === prov.value; })[0];
@@ -1096,32 +1162,75 @@ function viewSettings() {
     }
     note();
   };
-  note();
   function readForm() {
-    return { provider: prov.value, baseUrl: document.getElementById("baseUrl").value.trim().replace(/\/$/, ""),
+    return { name: document.getElementById("cfgName").value.trim(),
+             provider: prov.value, baseUrl: document.getElementById("baseUrl").value.trim().replace(/\/$/, ""),
              model: document.getElementById("model").value.trim(),
              key: document.getElementById("key").value.trim(), mode: document.getElementById("mode").value };
   }
-  document.getElementById("sf").onsubmit = function (e) {
-    e.preventDefault(); var c = readForm(); store("dengmi_llm", c);
-    fb.className = "feedback show ok";
-    fb.innerHTML = c.key ? '已保存。去 <a href="#/solve">AI 解谜助手</a> 试试。' : "已保存（未填 Key，智能作答暂不可用，站内检索照常）。";
-  };
-  document.getElementById("clearBtn").onclick = function () {
-    try { localStorage.removeItem("dengmi_llm"); } catch (e) {}
-    viewSettings();
-  };
-  document.getElementById("testBtn").onclick = function () {
-    var c = readForm();
+  function maskKey(k) { return k ? k.slice(0, 3) + "…" + k.slice(-3) : "（未填）"; }
+  function renderList() {
+    var box = document.getElementById("cfgList");
+    if (!st.list.length) { box.innerHTML = '<p class="meta">暂无配置，在下方添加第一条。</p>'; return; }
+    box.innerHTML = "<table><thead><tr><th>名称</th><th>渠道</th><th>模型</th><th>模式</th><th>Key</th><th>状态</th><th>操作</th></tr></thead><tbody>" +
+      st.list.map(function (c) {
+        var cur = c.id === st.currentId;
+        return "<tr><td>" + esc(c.name || providerName(c.provider)) + "</td><td>" + esc(providerName(c.provider)) +
+          "</td><td>" + esc(c.model) + "</td><td>" + (c.mode === "proxy" ? "代理" : "直连") +
+          "</td><td>" + esc(maskKey(c.key)) + "</td><td>" + (cur ? "<b>当前使用</b>" : "—") + "</td>" +
+          '<td><button class="btn plain" type="button" data-act="use" data-id="' + c.id + '"' + (cur ? " disabled" : "") + ">设为当前</button> " +
+          '<button class="btn plain" type="button" data-act="edit" data-id="' + c.id + '">编辑</button> ' +
+          '<button class="btn plain" type="button" data-act="test" data-id="' + c.id + '">测试</button> ' +
+          '<button class="btn plain" type="button" data-act="del" data-id="' + c.id + '">删除</button></td></tr>';
+      }).join("") + "</tbody></table>";
+    box.querySelectorAll("button[data-act]").forEach(function (b) {
+      b.onclick = function () {
+        var c = st.list.filter(function (x) { return x.id === b.getAttribute("data-id"); })[0];
+        if (!c) return;
+        var act = b.getAttribute("data-act");
+        if (act === "use") { st.currentId = c.id; saveLlmStore(st); renderList();
+          fb.className = "feedback show ok"; fb.textContent = "已切换当前配置：" + (c.name || providerName(c.provider)); }
+        else if (act === "edit") { editingId = c.id; fillForm(c);
+          document.getElementById("sf").scrollIntoView(); }
+        else if (act === "del") {
+          st.list = st.list.filter(function (x) { return x.id !== c.id; });
+          if (st.currentId === c.id) st.currentId = st.list.length ? st.list[0].id : "";
+          if (editingId === c.id) { editingId = ""; fillForm(null); }
+          saveLlmStore(st); renderList();
+          fb.className = "feedback show ok"; fb.textContent = "已删除配置：" + (c.name || providerName(c.provider));
+        }
+        else if (act === "test") { testCfg(c); }
+      };
+    });
+  }
+  function testCfg(c) {
     if (!c.key || !c.baseUrl || !c.model) { fb.className = "feedback show bad"; fb.textContent = "先填接口地址、模型名和 Key。"; return; }
-    fb.className = "feedback show info"; fb.textContent = "测试中…";
+    fb.className = "feedback show info"; fb.textContent = "测试中（" + (c.name || providerName(c.provider)) + "）…";
     callLLM(c, [{ role: "user", content: "只回复两个字：收到" }], 20).then(function (t) {
       fb.className = "feedback show ok"; fb.textContent = "连接成功，模型回复：" + t.slice(0, 60);
     }).catch(function (err) {
       fb.className = "feedback show bad";
-      fb.textContent = "连接失败：" + err.message + "（直连模式失败可改代理模式再试；也检查 Key/模型名/余额）";
+      fb.textContent = "连接失败：" + err.message + "。" + llmErrHint(err, c);
     });
+  }
+  document.getElementById("sf").onsubmit = function (e) {
+    e.preventDefault(); var c = readForm();
+    if (!c.name) c.name = providerName(c.provider);
+    if (editingId) {
+      st.list = st.list.map(function (x) { return x.id === editingId ? Object.assign({}, x, c) : x; });
+    } else {
+      c.id = "c" + Date.now() + Math.floor(Math.random() * 1000);
+      st.list.push(c); st.currentId = c.id;
+    }
+    saveLlmStore(st); renderList();
+    fb.className = "feedback show ok";
+    fb.innerHTML = c.key ? '已保存。去 <a href="#/solve">AI 解谜助手</a> 试试。' : "已保存（未填 Key，智能作答暂不可用，站内检索照常）。";
+    editingId = ""; fillForm(null);
   };
+  document.getElementById("newBtn").onclick = function () { editingId = ""; fillForm(null); };
+  document.getElementById("testBtn").onclick = function () { testCfg(readForm()); };
+  fillForm(null);
+  renderList();
 }
 
 /* ---------- LLM 调用与校验 ---------- */
@@ -1141,7 +1250,7 @@ function callLLM(cfg, messages, maxTokens) {
   }).then(function (res) {
     return res.text().then(function (txt) {
       var j; try { j = JSON.parse(txt); } catch (e) { throw new Error("响应不是 JSON（HTTP " + res.status + "）"); }
-      if (!res.ok) throw new Error((j.error && (j.error.message || j.error)) || ("HTTP " + res.status));
+      if (!res.ok) throw new Error(((j.error && (j.error.message || j.error)) || j.message || ("HTTP " + res.status)) + "（HTTP " + res.status + "）");
       var content = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
       if (!content) throw new Error("模型未返回内容");
       return content;
