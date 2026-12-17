@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.2.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
+/* 溪寒灯谜 v2.3.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）。无闯关计分。 */
 (function () {
 "use strict";
@@ -30,7 +30,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.2.0";
+var VER = "2.3.0";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -569,38 +569,41 @@ if (parsed.face) run();
 function aiSolve(p, ctx, btn) {
 var cfg = llmCfg(), out = document.getElementById("aiSolveOut");
 btn.disabled = true;
-out.innerHTML = '<div class="notice">正在组装站内经验并调用你的模型（' + esc(cfg.model) + "）…</div>";
-var methodCtx = ctx.recs.slice(0, 4).map(function (r) {
+out.innerHTML = '<div class="notice">正在调用你的模型（' + esc(cfg.model) +
+"），流式输出边生成边显示；推理型模型思考阶段可能较久。</div>" +
+'<pre class="streambox" id="aiStream" hidden></pre>';
+var methodCtx = ctx.recs.slice(0, 3).map(function (r) {
 var u = unitById[r.id];
-return "- " + u.title + "（" + r.reasons.join("；") + "）" +
-(u.io? " 输入:" + u.io.input + " 操作:" + u.io.operation + " 输出:" + u.io.output +
-" 线索词:" + u.io.cueWords.join("/") + " 校验:" + u.io.validation: " " + u.summary);
+return "- " + u.title + "（" + r.reasons.slice(0, 2).join("；") + "）" +
+(u.io? " 操作:" + u.io.operation + " 校验:" + u.io.validation: " " + u.summary);
 }).join("\n");
-var simCtx = ctx.sims.slice(0, 5).map(function (x) {
+var simCtx = ctx.sims.slice(0, 3).map(function (x) {
 return "- 谜面「" + x.face + "」谜目「" + x.cat + "」谜底「" + x.answer + "」" +
 (x.candidate? "（待核候选，非确解）": "") + " 来源:" + x.source +
 (x.methods && x.methods.length? " 方法:" + x.methods.map(methodName).join("、"): "") +
 (x.methodNames && x.methodNames.length? " 方法:" + x.methodNames.join("、"): "") +
-(x.explain? " 扣合:" + x.explain: "") + (x.note? " 注:" + x.note: "");
+(x.explain? " 扣合:" + String(x.explain).slice(0, 80): "") + (x.note? " 注:" + String(x.note).slice(0, 40): "");
 }).join("\n");
 var corrCtx = ctx.signals.map(function (sh) {
 return "- 迁移信号「" + sh.words.join("/") + "」→" + sh.sig.op;
-}).concat(ctx.corr.slice(0, 6).map(function (e) {
+}).concat(ctx.corr.slice(0, 4).map(function (e) {
 return "- 对应表「" + e.w + "」（" + e.k + "）：" + e.r;
 })).join("\n");
 var hz = ctx.hz;
 var hzCtx = (hz.need? "谜目要求 " + hz.need + " 笔，候选字笔画须逐一核对。\n": "") +
-hz.rows.map(function (r) {
+hz.rows.slice(0, 5).map(function (r) {
 return "- 候选字「" + r.ch + "」" + r.strokes + "画 部件" + (r.decomp || "未知") +
 (r.overlap.length? " 与谜面部件重合:" + r.overlap.join("、"): "") +
 (r.pyHit.length? " 谐音线索:" + r.pyHit.join("、"): "");
 }).join("\n") +
 (hz.compCands.length? "\n部件候选字（仅离合线索）：" +
-hz.compCands.map(function (c) { return c.ch + "(" + c.strokes + "画 " + c.decomp + ")";}).join(" "): "");
+hz.compCands.slice(0, 8).map(function (c) { return c.ch + "(" + c.strokes + "画 " + c.decomp + ")";}).join(" "): "");
 var tpl = ctx.extra.template || {};
 var sys = ctx.extra.prompt + "\n" + (ctx.extra.discipline || "") + "\n" +
-"解析按标准模板（标杆例：记者前去，提到约见→纪昀，精度以它为准）：\n" +
-(tpl.workflow || []).join("\n") + "\n反模式（禁止）：" + (tpl.antiPatterns || []).join("；") + "\n" +
+"解析按标准模板（标杆例：记者前去，提到约见→纪昀）：流程 " +
+(tpl.workflow || []).map(function (w) { return String(w).split("：")[0]; }).join("→") +
+"。反模式（禁止）：" + (tpl.antiPatterns || []).slice(0, 5).map(function (a) {
+return String(a).split("（")[0]; }).join("；") + "\n" +
 "硬规则：面底不犯（谜底不得含谜面中任何字，含通假）；谜目字数/类别/笔画须匹配并核对；" +
 "别解成立、扣合唯一、无抛荒踏空；待核候选与错题复盘中的错误猜测不得当作确解引用。" +
 "推不通就标存疑与置信，不硬编解析。只输出 JSON，不要解释文字。";
@@ -609,12 +612,11 @@ var user = "" + p.face + "\n" + (p.cat || "未给出") + "\n" +
 "\n\n站内相似条目（字谜/歇后语/例谜检索）：\n" + (simCtx || "无") +
 "\n\n对应表与迁移信号：\n" + (corrCtx || "无命中") +
 "\n\n汉字库离线校验：\n" + (hzCtx || "无") +
-'\n\n按标准解析模板输出 JSON（字段齐全）：{"answer":"谜底或暂猜","riddleType":"谜类","grid":"谜格或null",' +
-'"methods":["主法","辅法"],"steps":[{"segment":"谜面分段","operation":"操作",' +
-'"detail":"部件/笔画级说明（原文片段 → 操作 → 所得部件）","result":"中间结果"}],' +
-'"reassembly":"部件如何拼回谜底","validation":{"面底不犯":true,"双向覆盖":true,"唯一性":true,"别解支点":"…"},' +
-'"confidence":"高|中|中低|低|存疑","notes":"存疑/牵强/未解释处（无则空）"}';
-callLLM(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 1000)
+'\n\n输出 JSON：{"answer":"谜底或暂猜","riddleType":"谜类","grid":null,' +
+'"methods":["主法","辅法"],"steps":[{"segment":"分段","operation":"操作","detail":"原文片段→操作→部件","result":"中间结果"}],' +
+'"reassembly":"拼回谜底","validation":{"面底不犯":true,"双向覆盖":true,"唯一性":true,"别解支点":"…"},' +
+'"confidence":"高|中|中低|低|存疑","notes":"疑点（无则空）"}';
+callLLM(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 900, streamRender("aiStream"))
 .then(function (txt) {
 var m = txt.match(/\{[\s\S]*\}/);
 if (!m) throw new Error("模型未按 JSON 输出，请重试");
@@ -672,8 +674,8 @@ refreshSaved();
 };
 })
 .catch(function (err) {
-out.innerHTML = '<div class="notice">作答失败：' + esc(err.message) +
-'。站内检索结果仍可参考；可检查 <a href="#/settings">模型设置</a> 后重试。</div>';
+out.innerHTML = '<div class="notice">作答失败：' + esc(err.message) + "。" + esc(llmErrHint(err, cfg)) +
+' 站内检索结果仍可参考；可检查 <a href="#/settings">模型设置</a> 后重试。</div>';
 })
 .then(function () { btn.disabled = false;});
 }
@@ -1101,8 +1103,12 @@ function llmErrHint(err, cfg) {
     return "模型名不存在或未开通：核对模型名拼写（如 huoshan_glm_5_3），或在服务商控制台确认已开通。";
   if (/429|quota|余额|insufficient|rate limit|限流/i.test(m))
     return "额度不足或被限流：查余额/免费额度，或稍后再试。";
+  if (/502|503|bad gateway|service unavailable/i.test(m))
+    return "上游接口故障（502/503）：多为模型服务商网关超时或临时故障，不是本站问题。稍后重试；反复出现请换快模型或备用配置。";
+  if (/超时|timed?\s*out|AbortError|504/i.test(m))
+    return "模型响应超时：推理型模型（如 huoshan_glm_5_3）思考久、首字慢。已改流式输出边生成边显示；仍超时请重试，或换快模型（如 deepseek 系列）/在设置里多存一条备用配置切换。";
   if (/响应不是 JSON/.test(m))
-    return "接口返回的不是 JSON：Base URL 可能填错（应填到 /chat/completions 之前那一段）。";
+    return "接口返回的不是 JSON：Base URL 可能填错（应填到 /chat/completions 之前那一段），或上游网关返回了错误页。";
   return "检查 Base URL、模型名、Key 与余额后重试。";
 }
 
@@ -1234,27 +1240,127 @@ function viewSettings() {
 }
 
 /* ---------- LLM 调用与校验 ---------- */
-function callLLM(cfg, messages, maxTokens) {
-  var body = { model: cfg.model, messages: messages, temperature: 0.8, max_tokens: maxTokens || 600 };
-  var url, payload;
-  if (cfg.mode === "proxy") {
-    url = "/api/llm";
-    payload = { baseUrl: cfg.baseUrl, model: cfg.model, key: cfg.key, messages: messages, max_tokens: body.max_tokens };
-  } else {
-    url = cfg.baseUrl + "/chat/completions"; payload = body;
-  }
-  return fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + cfg.key },
-    body: JSON.stringify(payload)
-  }).then(function (res) {
-    return res.text().then(function (txt) {
-      var j; try { j = JSON.parse(txt); } catch (e) { throw new Error("响应不是 JSON（HTTP " + res.status + "）"); }
-      if (!res.ok) throw new Error(((j.error && (j.error.message || j.error)) || j.message || ("HTTP " + res.status)) + "（HTTP " + res.status + "）");
-      var content = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-      if (!content) throw new Error("模型未返回内容");
-      return content;
+/* 流式渲染：思考过程与正文原文先行显示，完成后由结构化解析替换 */
+function streamRender(id) {
+  var last = 0;
+  return function (content, reasoning) {
+    var now = Date.now();
+    if (now - last < 80 && content) return;
+    last = now;
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.hidden = false;
+    el.textContent = (reasoning && !content ? "思考中…\n" + reasoning.slice(-600) : content);
+    el.scrollTop = el.scrollHeight;
+  };
+}
+/* LLM 调用：传 onDelta 时优先流式（边生成边渲染，推理模型不再整段干等）；
+   流式在出字前失败自动回退非流式一次。错误带上游状态码与响应摘要。 */
+function llmSnippet(t) { return String(t || "").replace(/\s+/g, " ").trim().slice(0, 200); }
+function callLLM(cfg, messages, maxTokens, onDelta) {
+  function attempt(stream) {
+    var url, payload;
+    if (cfg.mode === "proxy") {
+      url = "/api/llm";
+      payload = { baseUrl: cfg.baseUrl, model: cfg.model, key: cfg.key,
+                  messages: messages, max_tokens: maxTokens || 600, stream: !!stream };
+    } else {
+      url = cfg.baseUrl + "/chat/completions";
+      payload = { model: cfg.model, messages: messages, temperature: 0.8,
+                  max_tokens: maxTokens || 600, stream: !!stream };
+    }
+    var ctrl = ("AbortController" in window) ? new AbortController() : null;
+    var idleMs = stream ? 90000 : 150000, timer = null;
+    function arm(stop) {
+      if (!ctrl) return;
+      clearTimeout(timer);
+      if (!stop) timer = setTimeout(function () { ctrl.abort(); }, idleMs);
+    }
+    arm();
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + cfg.key },
+      body: JSON.stringify(payload),
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (res) {
+      var ct = ((res.headers && res.headers.get("Content-Type")) || "").toLowerCase();
+      if (stream && res.ok && res.body && res.body.getReader && ct.indexOf("text/event-stream") >= 0)
+        return readSSE(res, arm, onDelta);
+      return res.text().then(function (txt) {
+        clearTimeout(timer);
+        var j; try { j = JSON.parse(txt); }
+        catch (e) {
+          throw new Error("响应不是 JSON（HTTP " + res.status + "）" +
+            (llmSnippet(txt) ? "：" + llmSnippet(txt) : ""));
+        }
+        if (!res.ok) {
+          var em = (j.error && (j.error.message || j.error)) || j.message || ("HTTP " + res.status);
+          if (typeof em !== "string") em = JSON.stringify(em);
+          throw new Error(em + "（HTTP " + res.status + "）");
+        }
+        var msg = j.choices && j.choices[0] && j.choices[0].message;
+        var content = msg && msg.content;
+        if (!content) throw new Error("模型未返回内容" +
+          (msg && msg.reasoning_content ? "（只有思考过程，可能是 max_tokens 被推理耗尽，请重试）" : ""));
+        if (onDelta) onDelta(content, "");
+        return content;
+      });
+    }, function (err) {
+      clearTimeout(timer);
+      if (err && err.name === "AbortError")
+        throw new Error("请求超时：模型长时间无响应（HTTP 504）");
+      throw err;
     });
+  }
+  function readSSE(res, arm, onDelta) {
+    var reader = res.body.getReader(), dec = new TextDecoder();
+    var buf = "", content = "", reasoning = "", sawData = false;
+    function handleLine(line) {
+      line = line.trim();
+      if (line.indexOf("data:") !== 0) return;
+      var data = line.slice(5).trim();
+      if (!data || data === "[DONE]") return;
+      var j; try { j = JSON.parse(data); } catch (e) { return; }
+      if (j.error) throw new Error(((j.error.message || j.error) + "") + "（流式中途报错）");
+      var d = j.choices && j.choices[0] && j.choices[0].delta;
+      if (!d) return;
+      sawData = true;
+      if (d.reasoning_content) reasoning += d.reasoning_content;
+      if (d.content) content += d.content;
+      if (onDelta && (d.content || d.reasoning_content)) onDelta(content, reasoning);
+    }
+    function pump() {
+      return reader.read().then(function (r) {
+        if (r.done) {
+          arm(true);
+          if (buf) buf.split("\n").forEach(handleLine);
+          if (!content) throw new Error(sawData
+            ? "模型未返回内容（只有思考过程，可能是 max_tokens 被推理耗尽，请重试）"
+            : "模型未返回内容（流式无数据）");
+          return content;
+        }
+        arm();
+        buf += dec.decode(r.value, { stream: true });
+        var lines = buf.split("\n");
+        buf = lines.pop();
+        lines.forEach(handleLine);
+        return pump();
+      }, function (err) {
+        if (err && err.name === "AbortError")
+          throw new Error("请求超时：模型长时间无新输出（HTTP 504）" +
+            (content ? "，已收到部分内容" : ""));
+        throw err;
+      });
+    }
+    return pump();
+  }
+  if (!onDelta) return attempt(false);
+  var got = false, userOnDelta = onDelta;
+  onDelta = function (c, r) { if (c || r) got = true; userOnDelta(c, r); };
+  return attempt(true).catch(function (err) {
+    /* 已出字后失败不回退（避免重复计费/重复输出）；出字前失败回退非流式 */
+    if (got) throw err;
+    return attempt(false);
   });
 }
 function validateRiddle(r) {
@@ -1327,14 +1433,15 @@ function viewAI(qs) {
     }
     var diff = +document.getElementById("ad").value, cat = document.getElementById("ac").value;
     var u = unitById[mId], flow = document.getElementById("aiFlow");
-    flow.innerHTML = '<div class="notice">正在用「' + esc(u.title) + "」出题（" + esc(cfg.model) + "）…</div>";
+    flow.innerHTML = '<div class="notice">正在用「' + esc(u.title) + "」出题（" + esc(cfg.model) +
+"），流式输出边生成边显示…</div>" + '<pre class="streambox" id="genStream" hidden></pre>';
     var sys = "你是灯谜制谜专家。严格按指定方法出谜，只输出 JSON，不要解释文字。" +
       "硬规则：面底不犯（谜底不得含谜面中任何字）；谜目与谜底字数/类别匹配；别解成立、扣合唯一；谜面通顺不抛荒。";
     var user = "方法：" + u.title + "（" + u.summary + "）" +
       (u.io ? "操作：" + u.io.operation + "；线索词：" + u.io.cueWords.join("/") + "；校验：" + u.io.validation + "。" : "") +
       "难度：" + diff + "/5。谜目：" + cat + "。" +
       '输出 JSON：{"face":"谜面","category":"谜目","answer":"谜底","explain":"扣合说明（逐字扣合）"}';
-    callLLM(cfg, [{ role: "system", content: sys }, { role: "user", content: user }], 600)
+    callLLM(cfg, [{ role: "system", content: sys }, { role: "user", content: user }], 500, streamRender("genStream"))
       .then(function (txt) {
         var m = txt.match(/\{[\s\S]*\}/);
         if (!m) throw new Error("模型未按 JSON 输出，请重试");
@@ -1372,8 +1479,8 @@ function viewAI(qs) {
         document.getElementById("aiReveal").onclick = function () { finish(false, "已看答案。"); };
       })
       .catch(function (err) {
-        flow.innerHTML = '<div class="notice">出题失败：' + esc(err.message) +
-          '。可检查 <a href="#/settings">模型设置</a>（Key/模型名/调用模式），或稍后重试。</div>';
+        flow.innerHTML = '<div class="notice">出题失败：' + esc(err.message) + "。" + esc(llmErrHint(err, cfg)) +
+          ' 可检查 <a href="#/settings">模型设置</a>（Key/模型名/调用模式），或稍后重试。</div>';
       });
   };
 }
