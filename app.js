@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.3.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
+/* 溪寒灯谜 v2.4.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）。无闯关计分。 */
 (function () {
 "use strict";
@@ -30,7 +30,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.3.0";
+var VER = "2.4.0";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -1052,7 +1052,13 @@ function viewBank(qs) {
 var PROVIDERS = [
   { id: "deepseek", name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", cors: true, note: "支持浏览器直连" },
   { id: "qwen", name: "通义千问（阿里云百炼）", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", cors: false, note: "建议走代理模式" },
-  { id: "glm", name: "智谱 GLM", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash", cors: true, note: "glm-4-flash 有免费额度" },
+  { id: "glm", name: "智谱 GLM（国内 BigModel）", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4.7-flash", cors: true, note: "免费：GLM-4.7-Flash 等 Flash 模型免费（低并发），手机号注册、不绑卡；与下方 Z.AI 国际站是两个平台、Key 不通用" },
+  { id: "zai", name: "智谱 Z.AI（国际站·免费）", baseUrl: "https://api.z.ai/api/paas/v4", model: "glm-4.7-flash", cors: false, note: "免费：glm-4.7-flash/4.5-flash 免费，约 1000 次/天；邮箱注册、不绑卡；默认代理模式" },
+  { id: "groq", name: "Groq（免费·快）", baseUrl: "https://api.groq.com/openai/v1", model: "qwen/qwen3.8-27b", cors: false, note: "免费：约 30 次/分、1000 次/天（以控制台为准），速度极快；邮箱注册、不绑卡；默认代理模式；也可改 openai/gpt-oss-120b" },
+  { id: "openrouter", name: "OpenRouter（免费模型）", baseUrl: "https://openrouter.ai/api/v1", model: "google/gemma-4-31b-it:free", cors: false, note: "免费：模型名带 :free 后缀才免费，20 次/分、50 次/天；邮箱注册、不绑卡；免费清单常轮换，失效时换其他 :free 模型；默认代理模式" },
+  { id: "gemini", name: "Google AI Studio（Gemini 免费）", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.8-flash", cors: false, note: "免费：Gemini Flash 系列有免费额度（限额以 AI Studio 内显示为准，免费层内容可能用于改进产品）；Google 账号注册、不绑卡；需能访问 Google 的网络；默认代理模式" },
+  { id: "siliconflow", name: "硅基流动 SiliconFlow（免费）", baseUrl: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen3-8B", cors: false, note: "免费：国内站有 $0 免费小模型（如 Qwen3-8B，质量有限）；手机号注册、不绑卡；默认代理模式" },
+  { id: "modelscope", name: "魔搭 ModelScope（免费）", baseUrl: "https://api-inference.modelscope.cn/v1", model: "ZhipuAI/GLM-4.7-Flash", cors: false, note: "免费：约 2000 次/天、单模型 500 次/天（魔力值计量）；阿里云账号实名/手机号注册、不绑卡；默认代理模式；也可改 Qwen/Qwen3.8-27B" },
   { id: "spark", name: "讯飞星火", baseUrl: "https://spark-api-open.xf-yun.com/v1", model: "generalv3.5", cors: false, note: "模型名以讯飞控制台为准，可改；建议走代理" },
   { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", cors: true, note: "需能访问 OpenAI 的网络" },
   { id: "mclaw", name: "移动云 MClaw", baseUrl: "https://ai.yun.139.com/api/llm/102001/v1", model: "huoshan_glm_5_3", cors: false, note: "非官方接口，Key 以移动云盘为准；直连跨域，默认代理模式；模型名可改" },
@@ -1141,6 +1147,7 @@ function viewSettings() {
     "<li>没有 Key 也能查：AI 解谜助手的站内检索、方法库、题库都不需要模型。</li>" +
     "<li>可存多个 Key 轮换：一条额度用完或接口故障时，在上方列表点「设为当前」切换即可。</li>" +
     "<li>移动云 MClaw 预设地址 https://ai.yun.139.com/api/llm/102001/v1（少 /v1 会报“资源不存在”），直连跨域请用代理模式；非官方接口，Key 以移动云盘为准。</li>" +
+    "<li>免费渠道预设（Groq/OpenRouter/Gemini/硅基流动/魔搭/Z.AI）据 awesome-free-ai-apis 清单 2026-12-10 核实版整理，免费额度与模型清单常变，以各平台控制台为准；注册拿 Key 后填入即可，多存几条轮换防限流。</li>" +
     "<li>费用由你所选厂商按其规则计，每次作答/出谜约一次对话调用；建议用免费额度或设消费上限。</li>" +
     "<li>换设备/清浏览器数据后 Key 会消失，需重新填；不要在公共电脑保存 Key。</li></ul>";
   var prov = document.getElementById("prov"), fb = document.getElementById("sfb");
