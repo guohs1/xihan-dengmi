@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.4.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
+/* 溪寒灯谜 v2.4.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）。无闯关计分。 */
 (function () {
 "use strict";
@@ -30,7 +30,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.4.0";
+var VER = "2.4.1";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -606,7 +606,7 @@ var sys = ctx.extra.prompt + "\n" + (ctx.extra.discipline || "") + "\n" +
 return String(a).split("（")[0]; }).join("；") + "\n" +
 "硬规则：面底不犯（谜底不得含谜面中任何字，含通假）；谜目字数/类别/笔画须匹配并核对；" +
 "别解成立、扣合唯一、无抛荒踏空；待核候选与错题复盘中的错误猜测不得当作确解引用。" +
-"推不通就标存疑与置信，不硬编解析。只输出 JSON，不要解释文字。";
+"推不通就标存疑与置信，不硬编解析。输出要求：禁止输出思考过程，禁止解释文字，禁止markdown代码块，只输出一个JSON对象本身。";
 var user = "" + p.face + "\n" + (p.cat || "未给出") + "\n" +
 "\n\n站内候选方法：\n" + (methodCtx || "无直接命中，考虑会意/借代类别解") +
 "\n\n站内相似条目（字谜/歇后语/例谜检索）：\n" + (simCtx || "无") +
@@ -616,11 +616,8 @@ var user = "" + p.face + "\n" + (p.cat || "未给出") + "\n" +
 '"methods":["主法","辅法"],"steps":[{"segment":"分段","operation":"操作","detail":"原文片段→操作→部件","result":"中间结果"}],' +
 '"reassembly":"拼回谜底","validation":{"面底不犯":true,"双向覆盖":true,"唯一性":true,"别解支点":"…"},' +
 '"confidence":"高|中|中低|低|存疑","notes":"疑点（无则空）"}';
-callLLM(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 900, streamRender("aiStream"))
-.then(function (txt) {
-var m = txt.match(/\{[\s\S]*\}/);
-if (!m) throw new Error("模型未按 JSON 输出，请重试");
-var r = JSON.parse(m[0]);
+callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 900, streamRender("aiStream"))
+.then(function (r) {
 var errs = validateRiddle({ face: p.face, answer: r.answer, category: p.cat})
   .concat(validateAnalysis(p.face, p.cat, r));
 var conf = r.confidence == null ? "未给出" :
@@ -1095,6 +1092,56 @@ function llmCfg() {
   return cur || { provider: "deepseek", baseUrl: PROVIDERS[0].baseUrl, model: PROVIDERS[0].model, key: "", mode: "direct" };
 }
 /* 测试/调用失败分类提示 */
+
+/* 模型输出 JSON 容错提取：剥思考标签/markdown围栏，平衡括号找对象，修尾逗号/单引号/中文引号 */
+function extractJSON(txt) {
+  if (!txt) return null;
+  var t = String(txt).replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<thinking>[\s\S]*?<\/thinking>/gi, "");
+  var fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  var cands = [];
+  if (fence) cands.push(fence[1]);
+  cands.push(t);
+  for (var ci = 0; ci < cands.length; ci++) {
+    var c = cands[ci], start = c.indexOf("{");
+    while (start >= 0) {
+      var depth = 0, inStr = false, escCh = false, end = -1;
+      for (var i = start; i < c.length; i++) {
+        var ch = c[i];
+        if (inStr) {
+          if (escCh) escCh = false;
+          else if (ch === "\\") escCh = true;
+          else if (ch === '"') inStr = false;
+        } else if (ch === '"') inStr = true;
+        else if (ch === "{") depth++;
+        else if (ch === "}") { depth--; if (depth === 0) { end = i; break; } }
+      }
+      if (end < 0) break;
+      var raw = c.slice(start, end + 1);
+      var tries = [raw,
+        raw.replace(/,\s*([}\]])/g, "$1"),
+        raw.replace(/,\s*([}\]])/g, "$1").replace(/[\u201c\u201d]/g, '"').replace(/'/g, '"')];
+      for (var ti = 0; ti < tries.length; ti++) {
+        try { var v = JSON.parse(tries[ti]); if (v && typeof v === "object") return v; } catch (e) {}
+      }
+      start = c.indexOf("{", start + 1);
+    }
+  }
+  return null;
+}
+/* 调模型并解析JSON：解析失败自动重试一次（强调只输出JSON），仍失败带原文摘要抛错 */
+function callLLMJSON(cfg, messages, maxTokens, onDelta) {
+  return callLLM(cfg, messages, maxTokens, onDelta).then(function (txt) {
+    var r = extractJSON(txt);
+    if (r) return r;
+    var retry = messages.concat([{ role: "user", content: "上次输出无法解析为JSON。请重新回答：禁止思考过程、禁止解释文字、禁止markdown代码块，只输出一个JSON对象本身。" }]);
+    return callLLM(cfg, retry, maxTokens, onDelta).then(function (txt2) {
+      var r2 = extractJSON(txt2);
+      if (r2) return r2;
+      var raw = String(txt2 || txt || "").replace(/\s+/g, " ").trim().slice(0, 300);
+      throw new Error("模型未按 JSON 输出（已自动重试一次）。模型原文摘要：" + (raw || "（空）"));
+    });
+  });
+}
 function llmErrHint(err, cfg) {
   var m = String((err && err.message) || err || "");
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(m))
@@ -1442,17 +1489,14 @@ function viewAI(qs) {
     var u = unitById[mId], flow = document.getElementById("aiFlow");
     flow.innerHTML = '<div class="notice">正在用「' + esc(u.title) + "」出题（" + esc(cfg.model) +
 "），流式输出边生成边显示…</div>" + '<pre class="streambox" id="genStream" hidden></pre>';
-    var sys = "你是灯谜制谜专家。严格按指定方法出谜，只输出 JSON，不要解释文字。" +
+    var sys = "你是灯谜制谜专家。严格按指定方法出谜。输出要求：禁止输出思考过程，禁止解释文字，禁止markdown代码块，只输出一个JSON对象本身。" +
       "硬规则：面底不犯（谜底不得含谜面中任何字）；谜目与谜底字数/类别匹配；别解成立、扣合唯一；谜面通顺不抛荒。";
     var user = "方法：" + u.title + "（" + u.summary + "）" +
       (u.io ? "操作：" + u.io.operation + "；线索词：" + u.io.cueWords.join("/") + "；校验：" + u.io.validation + "。" : "") +
       "难度：" + diff + "/5。谜目：" + cat + "。" +
       '输出 JSON：{"face":"谜面","category":"谜目","answer":"谜底","explain":"扣合说明（逐字扣合）"}';
-    callLLM(cfg, [{ role: "system", content: sys }, { role: "user", content: user }], 500, streamRender("genStream"))
-      .then(function (txt) {
-        var m = txt.match(/\{[\s\S]*\}/);
-        if (!m) throw new Error("模型未按 JSON 输出，请重试");
-        var r = JSON.parse(m[0]);
+    callLLMJSON(cfg, [{ role: "system", content: sys }, { role: "user", content: user }], 500, streamRender("genStream"))
+      .then(function (r) {
         r.methods = [mId]; r.difficulty = diff;
         var errs = validateRiddle(r);
         if (errs.length) {
