@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.4.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
+/* 溪寒灯谜 v2.4.2 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）。无闯关计分。 */
 (function () {
 "use strict";
@@ -30,7 +30,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.4.1";
+var VER = "2.4.2";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -1052,7 +1052,7 @@ var PROVIDERS = [
   { id: "glm", name: "智谱 GLM（国内 BigModel）", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4.7-flash", cors: true, note: "免费：GLM-4.7-Flash 等 Flash 模型免费（低并发），手机号注册、不绑卡；与下方 Z.AI 国际站是两个平台、Key 不通用" },
   { id: "zai", name: "智谱 Z.AI（国际站·免费）", baseUrl: "https://api.z.ai/api/paas/v4", model: "glm-4.7-flash", cors: false, note: "免费：glm-4.7-flash/4.5-flash 免费，约 1000 次/天；邮箱注册、不绑卡；默认代理模式" },
   { id: "groq", name: "Groq（免费·快）", baseUrl: "https://api.groq.com/openai/v1", model: "qwen/qwen3.8-27b", cors: false, note: "免费：约 30 次/分、1000 次/天（以控制台为准），速度极快；邮箱注册、不绑卡；默认代理模式；也可改 openai/gpt-oss-120b" },
-  { id: "openrouter", name: "OpenRouter（免费模型）", baseUrl: "https://openrouter.ai/api/v1", model: "google/gemma-4-31b-it:free", cors: false, note: "免费：模型名带 :free 后缀才免费，20 次/分、50 次/天；邮箱注册、不绑卡；免费清单常轮换，失效时换其他 :free 模型；默认代理模式" },
+  { id: "openrouter", name: "OpenRouter（免费模型）", baseUrl: "https://openrouter.ai/api/v1", model: "z-ai/glm-5.3:free", cors: false, note: "免费：模型名带 :free 后缀才免费，20 次/分、50 次/天；邮箱注册、不绑卡；免费清单常轮换且单个模型常被上游限流（429），限流时换其他 :free 模型（如 nvidia/nemotron-3-ultra-550b-a55b:free、google/gemma-4-26b-a4b-it:free）；默认代理模式" },
   { id: "gemini", name: "Google AI Studio（Gemini 免费）", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.8-flash", cors: false, note: "免费：Gemini Flash 系列有免费额度（限额以 AI Studio 内显示为准，免费层内容可能用于改进产品）；Google 账号注册、不绑卡；需能访问 Google 的网络；默认代理模式" },
   { id: "siliconflow", name: "硅基流动 SiliconFlow（免费）", baseUrl: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen3-8B", cors: false, note: "免费：国内站有 $0 免费小模型（如 Qwen3-8B，质量有限）；手机号注册、不绑卡；默认代理模式" },
   { id: "modelscope", name: "魔搭 ModelScope（免费）", baseUrl: "https://api-inference.modelscope.cn/v1", model: "ZhipuAI/GLM-4.7-Flash", cors: false, note: "免费：约 2000 次/天、单模型 500 次/天（魔力值计量）；阿里云账号实名/手机号注册、不绑卡；默认代理模式；也可改 Qwen/Qwen3.8-27B" },
@@ -1266,7 +1266,7 @@ function viewSettings() {
   function testCfg(c) {
     if (!c.key || !c.baseUrl || !c.model) { fb.className = "feedback show bad"; fb.textContent = "先填接口地址、模型名和 Key。"; return; }
     fb.className = "feedback show info"; fb.textContent = "测试中（" + (c.name || providerName(c.provider)) + "）…";
-    callLLM(c, [{ role: "user", content: "只回复两个字：收到" }], 20).then(function (t) {
+    callLLM(c, [{ role: "user", content: "只回复两个字：收到" }], 512) /* 推理模型思考也占 token，测试额度给足防 content 为空误判 */.then(function (t) {
       fb.className = "feedback show ok"; fb.textContent = "连接成功，模型回复：" + t.slice(0, 60);
     }).catch(function (err) {
       fb.className = "feedback show bad";
@@ -1311,6 +1311,16 @@ function streamRender(id) {
 /* LLM 调用：传 onDelta 时优先流式（边生成边渲染，推理模型不再整段干等）；
    流式在出字前失败自动回退非流式一次。错误带上游状态码与响应摘要。 */
 function llmSnippet(t) { return String(t || "").replace(/\s+/g, " ").trim().slice(0, 200); }
+/* content 可能是字符串或分段数组；推理模型 content 常为空、文本只在 reasoning(_content) */
+function llmText(v) {
+  if (!v) return "";
+  if (typeof v === "string") return v;
+  if (Array.isArray(v)) return v.map(function (x) {
+    return typeof x === "string" ? x : (x && (x.text || x.content) || "");
+  }).join("");
+  return "";
+}
+function llmReasoning(o) { return o ? llmText(o.reasoning_content || o.reasoning) : ""; }
 function callLLM(cfg, messages, maxTokens, onDelta) {
   function attempt(stream) {
     var url, payload;
@@ -1353,10 +1363,13 @@ function callLLM(cfg, messages, maxTokens, onDelta) {
           throw new Error(em + "（HTTP " + res.status + "）");
         }
         var msg = j.choices && j.choices[0] && j.choices[0].message;
-        var content = msg && msg.content;
+        var content = llmText(msg && msg.content);
+        var reasoning = llmReasoning(msg);
+        /* content 为空但有思考过程：判通并回退用 reasoning（作答/出谜再从中提取 JSON） */
+        if (!content && reasoning) { if (onDelta) onDelta("", reasoning); return reasoning; }
         if (!content) throw new Error("模型未返回内容" +
-          (msg && msg.reasoning_content ? "（只有思考过程，可能是 max_tokens 被推理耗尽，请重试）" : ""));
-        if (onDelta) onDelta(content, "");
+          (llmSnippet(txt) ? "，响应摘要：" + llmSnippet(txt) : "（响应为空）"));
+        if (onDelta) onDelta(content, reasoning);
         return content;
       });
     }, function (err) {
@@ -1379,17 +1392,20 @@ function callLLM(cfg, messages, maxTokens, onDelta) {
       var d = j.choices && j.choices[0] && j.choices[0].delta;
       if (!d) return;
       sawData = true;
-      if (d.reasoning_content) reasoning += d.reasoning_content;
-      if (d.content) content += d.content;
-      if (onDelta && (d.content || d.reasoning_content)) onDelta(content, reasoning);
+      var rd = llmReasoning(d), cd = llmText(d.content);
+      if (rd) reasoning += rd;
+      if (cd) content += cd;
+      if (onDelta && (cd || rd)) onDelta(content, reasoning);
     }
     function pump() {
       return reader.read().then(function (r) {
         if (r.done) {
           arm(true);
           if (buf) buf.split("\n").forEach(handleLine);
+          /* 只有思考过程也判通：回退 reasoning，作答/出谜从中提取 JSON */
+          if (!content && reasoning) return reasoning;
           if (!content) throw new Error(sawData
-            ? "模型未返回内容（只有思考过程，可能是 max_tokens 被推理耗尽，请重试）"
+            ? "模型未返回内容（流式只有空分片）"
             : "模型未返回内容（流式无数据）");
           return content;
         }
