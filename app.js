@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.4.2 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
+/* 溪寒灯谜 v2.4.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）。无闯关计分。 */
 (function () {
 "use strict";
@@ -30,7 +30,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.4.2";
+var VER = "2.4.3";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -616,7 +616,7 @@ var user = "" + p.face + "\n" + (p.cat || "未给出") + "\n" +
 '"methods":["主法","辅法"],"steps":[{"segment":"分段","operation":"操作","detail":"原文片段→操作→部件","result":"中间结果"}],' +
 '"reassembly":"拼回谜底","validation":{"面底不犯":true,"双向覆盖":true,"唯一性":true,"别解支点":"…"},' +
 '"confidence":"高|中|中低|低|存疑","notes":"疑点（无则空）"}';
-callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 900, streamRender("aiStream"))
+callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 2000, streamRender("aiStream"))
 .then(function (r) {
 var errs = validateRiddle({ face: p.face, answer: r.answer, category: p.cat})
   .concat(validateAnalysis(p.face, p.cat, r));
@@ -1322,7 +1322,10 @@ function llmText(v) {
 }
 function llmReasoning(o) { return o ? llmText(o.reasoning_content || o.reasoning) : ""; }
 function callLLM(cfg, messages, maxTokens, onDelta) {
-  function attempt(stream) {
+  /* OpenRouter 推理模型思考占额度：抑制思考强度且不回传思考，防 max_tokens 被思考耗尽写不到 JSON。
+     只对 OpenRouter 发送；其他渠道不认识该参数，上游报错时自动去掉重试（见下方 catch）。 */
+  var useReasoning = cfg.provider === "openrouter" || /openrouter\.ai/i.test(cfg.baseUrl || "");
+  function attempt(stream, withReasoning) {
     var url, payload;
     if (cfg.mode === "proxy") {
       url = "/api/llm";
@@ -1333,6 +1336,7 @@ function callLLM(cfg, messages, maxTokens, onDelta) {
       payload = { model: cfg.model, messages: messages, temperature: 0.8,
                   max_tokens: maxTokens || 600, stream: !!stream };
     }
+    if (withReasoning) payload.reasoning = { effort: "low", exclude: true };
     var ctrl = ("AbortController" in window) ? new AbortController() : null;
     var idleMs = stream ? 90000 : 150000, timer = null;
     function arm(stop) {
@@ -1370,7 +1374,8 @@ function callLLM(cfg, messages, maxTokens, onDelta) {
         if (!content) throw new Error("模型未返回内容" +
           (llmSnippet(txt) ? "，响应摘要：" + llmSnippet(txt) : "（响应为空）"));
         if (onDelta) onDelta(content, reasoning);
-        return content;
+        /* content 里没 JSON 而思考里有完整 JSON 时也能提取：正文在前、思考附后 */
+        return reasoning ? content + "\n" + reasoning : content;
       });
     }, function (err) {
       clearTimeout(timer);
@@ -1407,7 +1412,7 @@ function callLLM(cfg, messages, maxTokens, onDelta) {
           if (!content) throw new Error(sawData
             ? "模型未返回内容（流式只有空分片）"
             : "模型未返回内容（流式无数据）");
-          return content;
+          return reasoning ? content + "\n" + reasoning : content;
         }
         arm();
         buf += dec.decode(r.value, { stream: true });
@@ -1424,13 +1429,21 @@ function callLLM(cfg, messages, maxTokens, onDelta) {
     }
     return pump();
   }
-  if (!onDelta) return attempt(false);
+  function tryAttempt(stream) {
+    return attempt(stream, useReasoning).catch(function (err) {
+      /* 上游不认识 reasoning 参数：去掉后重试一次 */
+      if (useReasoning && !got && /reasoning|unknown.*(parameter|field)|unrecognized/i.test(String((err && err.message) || err)))
+        return attempt(stream, false);
+      throw err;
+    });
+  }
+  if (!onDelta) return tryAttempt(false);
   var got = false, userOnDelta = onDelta;
   onDelta = function (c, r) { if (c || r) got = true; userOnDelta(c, r); };
-  return attempt(true).catch(function (err) {
+  return tryAttempt(true).catch(function (err) {
     /* 已出字后失败不回退（避免重复计费/重复输出）；出字前失败回退非流式 */
     if (got) throw err;
-    return attempt(false);
+    return tryAttempt(false);
   });
 }
 function validateRiddle(r) {
@@ -1511,7 +1524,7 @@ function viewAI(qs) {
       (u.io ? "操作：" + u.io.operation + "；线索词：" + u.io.cueWords.join("/") + "；校验：" + u.io.validation + "。" : "") +
       "难度：" + diff + "/5。谜目：" + cat + "。" +
       '输出 JSON：{"face":"谜面","category":"谜目","answer":"谜底","explain":"扣合说明（逐字扣合）"}';
-    callLLMJSON(cfg, [{ role: "system", content: sys }, { role: "user", content: user }], 500, streamRender("genStream"))
+    callLLMJSON(cfg, [{ role: "system", content: sys }, { role: "user", content: user }], 2000, streamRender("genStream"))
       .then(function (r) {
         r.methods = [mId]; r.difficulty = diff;
         var errs = validateRiddle(r);
