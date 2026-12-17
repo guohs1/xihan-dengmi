@@ -1,0 +1,127 @@
+/* 溪寒灯谜 v2.1.1 — 白底细边框、表格化、无渐变光晕 */
+:root{
+  --ink:#1a2332; --muted:#5b6575; --line:#d9dee6; --bg:#ffffff; --soft:#f7f8fa;
+  --accent:#8c2f26; --accent-soft:#fdf1ef; --gold:#9a7b1c; --ok:#1e7a3c; --bad:#b03a2e;
+  --radius:8px;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font:16px/1.65 "Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg)}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:1020px;margin:0 auto;padding:0 16px}
+.topbar{border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:10px 16px;position:sticky;top:0;background:#fff;z-index:10}
+.brand{display:flex;align-items:center;gap:9px;color:var(--ink);font-family:"Songti SC","SimSun",serif;font-size:21px;font-weight:700}
+.brand small{color:var(--muted);font-size:12px;font-family:inherit;font-weight:400}
+.brand:hover{text-decoration:none}
+.mainnav{display:flex;flex-wrap:wrap;gap:2px;margin-left:auto}
+.mainnav a{color:var(--ink);padding:8px 11px;border-radius:6px;font-size:15px;min-height:40px;display:inline-flex;align-items:center}
+.mainnav a:hover{background:var(--soft);text-decoration:none}
+.mainnav a.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+main.wrap{padding-top:18px;padding-bottom:36px;min-height:60vh}
+.crumb{color:var(--muted);font-size:13.5px;margin-bottom:12px}
+.crumb a{color:var(--muted)}
+h1{font-family:"Songti SC","SimSun",serif;font-size:27px;margin:4px 0 8px}
+h2{font-family:"Songti SC","SimSun",serif;font-size:20px;margin:26px 0 10px;padding-bottom:6px;border-bottom:2px solid var(--ink)}
+h3{font-size:16.5px;margin:18px 0 8px}
+.lede{color:var(--muted);max-width:46em}
+.stats{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
+.stat{border:1px solid var(--line);border-radius:var(--radius);padding:10px 16px;min-width:118px}
+.stat b{display:block;font-size:23px;font-family:"Songti SC","SimSun",serif}
+.stat span{color:var(--muted);font-size:13px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:12px;margin:14px 0}
+.card{border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;display:block;color:var(--ink)}
+.card:hover{border-color:var(--accent);text-decoration:none}
+.card .ico{font-size:22px}
+.card h3{margin:6px 0 4px}
+.card p{margin:0;color:var(--muted);font-size:14px}
+table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{background:var(--soft);font-weight:600;white-space:nowrap}
+tr:nth-child(even) td{background:#fcfcfd}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 9px;font-size:12.5px;color:var(--muted);margin:1px 2px 1px 0;background:#fff}
+.tag.hot{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.toolbar{display:flex;flex-wrap:wrap;gap:9px;align-items:end;border:1px solid var(--line);border-radius:var(--radius);padding:13px 14px;background:var(--soft);margin:14px 0}
+.field{display:flex;flex-direction:column;gap:4px}
+.field label{font-size:13px;color:var(--muted)}
+.field.grow{flex:1 1 230px}
+input[type=text],input[type=password],input[type=search],select,textarea{
+  font:inherit;font-size:15.5px;padding:9px 11px;border:1px solid #b9c1cd;border-radius:6px;background:#fff;color:var(--ink);min-height:44px;width:100%}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+.btn{font:inherit;font-size:15.5px;padding:9px 18px;min-height:44px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
+.btn:hover{background:#7a2820}
+.btn.ghost{background:#fff;color:var(--accent)}
+.btn.ghost:hover{background:var(--accent-soft)}
+.btn.plain{background:#fff;color:var(--ink);border-color:#b9c1cd}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btnrow{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0}
+.meta{color:var(--muted);font-size:13.5px}
+.riddlebox{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:var(--radius);padding:18px 20px;margin:16px 0;background:#fffdf8}
+.riddlebox .face{font-family:"Songti SC","SimSun",serif;font-size:25px;line-height:1.5;margin:2px 0 6px}
+.riddlebox .cat{color:var(--accent);font-weight:600}
+.answerline{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+.answerline input{flex:1 1 200px;font-size:18px;text-align:center;letter-spacing:.15em}
+.feedback{margin-top:12px;padding:11px 14px;border-radius:6px;border:1px solid var(--line);display:none}
+.feedback.show{display:block}
+.feedback.ok{border-color:var(--ok);background:#effaf2}
+.feedback.bad{border-color:var(--bad);background:var(--accent-soft)}
+.feedback.info{background:var(--soft)}
+.opts{display:grid;gap:9px;margin:14px 0}
+.opt{text-align:left;font:inherit;font-size:16px;padding:12px 15px;min-height:48px;border:1px solid #b9c1cd;border-radius:6px;background:#fff;cursor:pointer}
+.opt:hover{border-color:var(--accent)}
+.opt.right{border-color:var(--ok);background:#effaf2}
+.opt.wrong{border-color:var(--bad);background:var(--accent-soft)}
+.scorebar{display:flex;flex-wrap:wrap;gap:16px;border:1px solid var(--line);border-radius:var(--radius);padding:10px 16px;background:var(--soft);font-size:14.5px}
+.scorebar b{font-size:17px}
+.notice{border:1px solid #e3cf9a;background:#fdf8e7;border-radius:var(--radius);padding:12px 16px;margin:14px 0;font-size:14.5px}
+.rel-list{list-style:none;padding:0;margin:8px 0}
+.rel-list li{padding:5px 0;border-bottom:1px dashed var(--line)}
+.points li{margin:4px 0}
+.footer{border-top:1px solid var(--line);color:var(--muted);font-size:13px;padding-top:14px;padding-bottom:26px}
+.methodgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:9px;margin:12px 0}
+.methodgrid button{font:inherit;text-align:left;padding:11px 13px;min-height:52px;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer;font-size:14.5px}
+.methodgrid button:hover,.methodgrid button.on{border-color:var(--accent);background:var(--accent-soft)}
+.methodgrid small{display:block;color:var(--muted)}
+.kv{width:100%}
+.kv th{width:9em}
+@media (max-width:640px){
+  h1{font-size:23px}
+  .riddlebox .face{font-size:21px}
+  .mainnav{margin-left:0}
+  .mainnav a{padding:7px 8px;font-size:14.5px}
+  table{font-size:13.5px}
+  th,td{padding:7px 8px}
+  .stat{min-width:calc(50% - 6px);flex:1}
+}
+
+/* v2.1.1 搜索优先门面 / AI 解谜助手 */
+.bigsearch{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:var(--radius);padding:16px 18px;margin:16px 0;background:#fffdf8}
+.bigsearch label{display:block;font-weight:600;margin-bottom:9px}
+.bigsearch-row{display:flex;gap:9px;flex-wrap:wrap}
+.bigsearch-row input[type=search]{flex:1 1 260px;font-size:17px;min-height:50px}
+.bigsearch-row .btn{min-height:50px;padding:9px 26px;font-size:16.5px}
+.bigsearch .meta{margin-top:9px}
+.btn.small{min-height:34px;padding:4px 12px;font-size:13.5px}
+@media (max-width:640px){
+  .bigsearch-row .btn{flex:1}
+  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+}
+
+/* v2.1.1 题库 tab 与分页 */
+.tabs{display:flex;flex-wrap:wrap;gap:0;margin:14px 0 0;border-bottom:2px solid var(--ink)}
+.tab{font:inherit;font-size:15.5px;padding:9px 18px;min-height:44px;background:#fff;color:var(--muted);border:1px solid var(--line);border-bottom:none;border-radius:8px 8px 0 0;cursor:pointer;margin-right:4px}
+.tab.on{color:var(--accent);font-weight:700;background:var(--accent-soft);border-color:var(--accent)}
+.pager{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0;font-size:14px;color:var(--muted)}
+
+/* v2.1.1 解谜入口：谜面一行、谜目一行，各带说明 */
+.bigsearch-title{font-weight:700;font-size:17px;margin-bottom:12px}
+.solve-field{margin-bottom:14px}
+.solve-field label{display:block;font-weight:700;font-size:16px;margin-bottom:2px}
+.solve-field .field-help{margin:0 0 7px;color:var(--muted);font-size:13.5px;line-height:1.55}
+.solve-field input{width:100%;font-size:17px;min-height:50px}
+.solve-submit{margin-top:4px}
+.solve-submit .btn{min-height:50px;padding:10px 34px;font-size:16.5px}
+@media (max-width:640px){
+  .solve-submit .btn{width:100%}
+  .solve-field input{font-size:16px}
+}

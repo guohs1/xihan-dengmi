@@ -1,0 +1,1 @@
+{"background_color": "#ffffff", "description": "AI解谜助手：依据灯谜方法库与题库检索增强作答，方法库/题库查阅", "display": "standalone", "icons": [{"purpose": "any", "sizes": "any", "src": "assets/icon.svg", "type": "image/svg+xml"}], "lang": "zh-CN", "name": "溪寒灯谜", "scope": "./", "short_name": "溪寒灯谜", "start_url": "./", "theme_color": "#8c2f26"}
