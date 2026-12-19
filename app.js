@@ -132,9 +132,9 @@ var LEARN_FLASH = "";        // 页面操作后的提示（重渲染后仍显示
 
 /* 解析用词 → 方法（看懂「解析」的核心词表：只描述扣合动作，不猜答案） */
 var LEARN_OPS = [
-  ["m01", "拼合", /拼成|拼出|拼作|拼为|组合|组成|相叠|叠加|叠成|合起来|合成|合为|搭成|组装/],
+  ["m01", "拼合", /拼成|拼出|拼作|拼为|重组|组合|组成|相叠|叠加|叠成|合起来|合成|合为|搭成|组装/],
   ["m02", "加字", /加上|加进|添上|增添|增补|补上|加一|加个/],
-  ["m03", "减字", /去掉|删去|减去|除去|删掉|去之|剩下|余下|还剩|只留|去[“「]/],
+  ["m03", "减字", /去掉|删去|减去|除去|删掉|去之|剩下|余下|还剩|只留|剩|去[“「]/],
   ["m04", "加减", /先加后减|先减后加|加减|一加一减/],
   ["m05", "半字", /取一半|各取一半|一半|半边|取半|半取|各半/],
   ["m06", "选拼", /各取|选取|挑出|各摘|取出/],
@@ -147,7 +147,7 @@ var LEARN_OPS = [
   ["m13", "排除", /排除|筛掉|不是|除去/],
   ["m14", "象形", /象形|形似|字形像|画成|像[“「]/],
   ["m15", "会意", /会意|取义|语义|义取|意扣|意思/],
-  ["m16", "反面会意", /反面|反义|取反|反其意|相反/],
+  ["m16", "反面会意", /反面|反义|取反|反其意|相反|漏字|补集/],
   ["m17", "归纳", /归纳|共性|都有|皆/],
   ["m18", "问答", /问句|问答|回答/],
   ["m19", "借代", /借代|代指|借指|对应表|借作/],
@@ -319,9 +319,17 @@ function learnTokens(f) {
   for (i = 0; i < f.length; i++) if (LEARN_CUE_CHARS.indexOf(f[i]) >= 0) out[f[i]] = 1;
   return Object.keys(out).slice(0, 40);
 }
-/* 构建学习模型：条目 + 线索规律（词→方法计数）+ 谜目先验 + 策略版本 */
+/* 构建学习模型：条目 + 线索规律（词→方法计数）+ 谜目先验 + 策略版本
+   本机条目优先：同面同目时用本机（用户新增/纠错）覆盖全站经验库。 */
 function buildLearnModel(corpus, local, enabled) {
-  var items = learnItemsOf(corpus, "corpus").concat(learnItemsOf(local, "mine"));
+  var items = learnItemsOf(local, "mine"), seen = {};
+  items.forEach(function (x) { seen[norm(x.face) + "|" + norm(x.cat)] = 1; });
+  learnItemsOf(corpus, "corpus").forEach(function (x) {
+    var k = norm(x.face) + "|" + norm(x.cat);
+    if (seen[k]) return;
+    seen[k] = 1;
+    items.push(x);
+  });
   var byFace = {}, cues = {}, cats = {}, hist = {}, tokens = {};
   items.forEach(function (it) {
     it.tokens = learnTokens(norm(it.face));
@@ -373,7 +381,7 @@ function learnHint(face, cat, model, exclude) {
       if (!why[m]) why[m] = [];
       var text = "经验库：谜面含「" + t + "」时该法出现 " + n + " 次";
       if (why[m].indexOf(text) < 0) why[m].push(text);
-      if (n >= 2) rules.push({ token: t, method: m, n: n });
+      if (n >= 2) rules.push({ token: t, method: m, n: n, share: n / Math.max(1, model.hist[m] || 1) });
     });
   });
   Object.keys(boost).forEach(function (m) { boost[m] = Math.min(5, Math.round(boost[m] * 10) / 10); });
@@ -384,7 +392,7 @@ function learnHint(face, cat, model, exclude) {
       if (!why[m]) why[m] = [];
       var text2 = "经验库：谜目「" + cat + "」累计 " + cp[m] + " 例用此法";
       if (why[m].indexOf(text2) < 0) why[m].push(text2);
-      rules.push({ token: cat, method: m, n: cp[m], cat: true });
+      rules.push({ token: cat, method: m, n: cp[m], cat: true, share: cp[m] / Math.max(1, model.hist[m] || 1) });
     }
   });
   rules.sort(function (a, b) { return b.n - a.n; });
@@ -411,12 +419,18 @@ function validateLearnEntry(it) {
   if (!inf.ids.length) warnings.push("解析里没识别出方法词，入库后主要作相似检索用");
   return { errors: errors, warnings: warnings, methods: inf.ids, how: inf.how };
 }
-/* 存进我的题库并立刻学习；返回新增/跳过与识别结果 */
-function learnAdd(rawList, origin) {
+/* 存进我的题库并立刻学习；返回新增/跳过与识别结果。
+   overwrite=true（AI 作答判定 ✓/✗）：覆盖本机同面同目条目；
+   与全站经验库同面同底则不重复，答案不同则作为本机纠正条目（本机优先）。 */
+function learnAdd(rawList, origin, overwrite) {
   var st = learnLocal(), added = [], skipped = [];
-  var model = buildLearnModel(_learnCorpus || [], st.items, st.enabled);
-  var exist = {};
-  model.items.forEach(function (x) { exist[norm(x.face) + "|" + norm(x.cat)] = 1; });
+  var localByKey = {}, corpusByKey = {};
+  buildLearnModel([], st.items, st.enabled).items.forEach(function (x) {
+    localByKey[norm(x.face) + "|" + norm(x.cat)] = x;
+  });
+  buildLearnModel(_learnCorpus || [], [], st.enabled).items.forEach(function (x) {
+    corpusByKey[norm(x.face) + "|" + norm(x.cat)] = x;
+  });
   (rawList || []).forEach(function (raw) {
     if (!raw) return;
     var face = String(raw.face || "").replace(/^[「『“"《]+|[」』”"》]+$/g, "").trim();
@@ -424,19 +438,39 @@ function learnAdd(rawList, origin) {
     var answer = String(raw.answer || "").trim();
     if (!norm(face) || !norm(answer)) { skipped.push("「" + (face || "?") + "」缺谜面或谜底"); return; }
     var key = norm(face) + "|" + norm(cat);
-    if (exist[key]) { skipped.push("「" + face + "」已在题库中（同面同目）"); return; }
+    var dupLocal = localByKey[key];
+    if (dupLocal && !overwrite) {
+      skipped.push("「" + face + "」已在题库中（同面同目；纠错可用 AI 作答的 ✗ 覆盖）");
+      return;
+    }
+    var cor = corpusByKey[key], note = "";
+    if (cor && !dupLocal && !overwrite) {
+      if (norm(cor.answer) === norm(answer)) { skipped.push("「" + face + "」经验库已有同面同底条目"); return; }
+      note = "本机纠正：经验库原答案「" + cor.answer + "」";
+    } else if (cor && norm(cor.answer) !== norm(answer)) {
+      note = "本机纠正：经验库原答案「" + cor.answer + "」";
+    }
     var inf = inferMethods(face, raw.explain || raw.explanation || "", cat, raw.methods || []);
     var item = {
       id: "u" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36),
       face: face, cat: cat, answer: answer,
       explain: String(raw.explain || raw.explanation || "").trim(),
       methods: inf.ids,
+      methodHow: inf.how,
       methodNames: inf.ids.map(methodName),
       source: String(raw.source || (origin === "verdict" ? "用户确认" : "我的题库")),
       at: new Date().toISOString().slice(0, 10)
     };
-    st.items.unshift(item);
-    exist[key] = 1;
+    if (note) item.note = note;
+    if (dupLocal) {
+      item.id = dupLocal.id || item.id;
+      st.items = st.items.map(function (x) {
+        return (norm(x.face) + "|" + norm(x.cat)) === key ? item : x;
+      });
+    } else {
+      st.items.unshift(item);
+    }
+    localByKey[key] = item;
     added.push(item);
   });
   if (added.length) { st.updated = new Date().toISOString(); learnSaveLocal(st); }
@@ -652,6 +686,11 @@ function bigSimilar(face, cat, methodIds, extra, big) {
   if (lm && lm.enabled) lm.items.forEach(function (it) {
     var sc = scoreFace(f, fSet, fBi, norm(it.face));
     if (sc.score < 14) return;
+    /* 同面同底已由站内例谜/大题库给出时不再重复列（解析已在该行） */
+    var dup = out.some(function (x) {
+      return norm(x.face) === norm(it.face) && norm(x.answer) === norm(it.answer);
+    });
+    if (dup) return;
     if (cat && it.cat === cat) { sc.score += 10; sc.why.push("同谜目"); }
     out.push({ face: it.face, cat: it.cat, answer: it.answer, methods: it.methods,
       explain: it.explain, learned: true, origin: it.origin,
@@ -898,17 +937,18 @@ html += "<table><tr><th>方法</th><th>大类</th><th>推荐理由</th><th>操�
 recs.map(function (r) {
 var u = unitById[r.id], cls = methodClass[r.id];
 return "<tr><td>" + tags([r.id]) + "</td><td>" + esc(cls? cls.name: "") + "</td><td>" +
-esc(r.reasons.join("；")) + "</td><td>" + esc(u.io? u.io.operation: u.summary) +
+esc(r.reasons.slice(0, 3).join("；") + (r.reasons.length > 3? "…": "")) + "</td><td>" + esc(u.io? u.io.operation: u.summary) +
 '</td><td><a href="#/bank?tab=example&m=' + r.id + '">本法题</a></td></tr>';
 }).join("") + "</table>";
 } else {
 html += '<div class="notice">线索词未直接命中：多半是会意/借代类（无标记词，靠别解）。建议先顿读找别解，再看下方相似例谜与相关单元。</div>';
 }
 if (hint.rules.length) {
-html += '<p class="meta">已学规律命中：' + hint.rules.slice(0, 6).map(function (r) {
+var shownRules = hint.rules.filter(function (r) { return r.share >= 0.2; }).slice(0, 6);
+html += shownRules.length ? '<p class="meta">已学规律命中：' + shownRules.map(function (r) {
   return esc(r.cat ? ("谜目「" + r.token + "」→ " + methodName(r.method) + "（" + r.n + " 例）")
     : ("「" + r.token + "」→ " + methodName(r.method) + "（" + r.n + " 例）"));
-}).join("；") + "。规律只调候选顺序，不作答案证据。</p>";
+}).join("；") + "。规律只调候选顺序，不作答案证据。</p>" : "";
 }
 html += "<h2>② 相似检索（字谜 2.7 万 + 歇后语 1.4 万 + 例谜）</h2>";
 html += sims.length? SIM_TABLE_HEAD + sims.map(simRow).join("") + "</table>"
@@ -974,7 +1014,8 @@ bindReveal(out);
 var btn = document.getElementById("aiSolveBtn");
 if (btn) btn.onclick = function () {
 aiSolve(p, { recs: recs, sims: sims, corr: corr, signals: signals, hz: hz, extra: extra,
-  learned: learnedSims, rules: hint.rules, strategy: lm? lm.strategy: "" }, btn);
+  learned: learnedSims, rules: hint.rules.filter(function (r) { return r.share >= 0.15; }),
+  strategy: lm? lm.strategy: "" }, btn);
 };
 }).catch(function (err) {
 if (seq!== runSeq) return;
@@ -1098,7 +1139,7 @@ document.getElementById("verdictOk").onclick = function () {
 solveLogVerdict(rec.id, "right");
 var res = learnAdd([{ face: p.face, cat: p.cat, answer: r.answer,
   explain: analysisText(r) || "（用户确认作答正确，未补充解析）",
-  methods: methods.map(methodIdOf).filter(Boolean), source: "AI作答·用户确认" }], "verdict");
+  methods: methods.map(methodIdOf).filter(Boolean), source: "AI作答·用户确认" }], "verdict", true);
 var fb = document.getElementById("saveFb");
 fb.className = "feedback show ok";
 fb.innerHTML = "已记入解题记录（答对）。" + (res.added.length
@@ -1126,7 +1167,7 @@ if (v.errors.length) {
   return;
 }
 solveLogVerdict(rec.id, "wrong", { tags: (errs || []).concat(["用户判定错误"]), corrected: ans });
-var res = learnAdd([{ face: p.face, cat: p.cat, answer: ans, explain: exp, source: "用户纠错" }], "verdict");
+var res = learnAdd([{ face: p.face, cat: p.cat, answer: ans, explain: exp, source: "用户纠错" }], "verdict", true);
 fb2.className = "feedback show ok";
 fb2.innerHTML = "已学习并入库。" + (res.added.length
   ? "识别到方法：" + (res.added[0].methods.length
@@ -1566,6 +1607,10 @@ function learnStepsHtml(item) {
 }
 function viewLearn() {
   setTitle("经验库"); navOn("learn");
+  /* 首次进入：先取回全站经验库（data/learning.json）再渲染，避免统计与列表先显示 0 */
+  if (!_learnCorpus) loadLearning().then(function () {
+    if (location.hash.indexOf("#/learn") === 0) viewLearn();
+  });
   var st = learnLocal(), model = learnModel();
   var flash = LEARN_FLASH; LEARN_FLASH = "";
   var right = 0, wrong = 0;
@@ -1628,15 +1673,22 @@ function viewLearn() {
   function learnRulesHtml(m) {
     var rows = [];
     Object.keys(m.cues).forEach(function (t) {
-      Object.keys(m.cues[t]).forEach(function (mid) { rows.push({ t: t, m: mid, n: m.cues[t][mid] }); });
+      Object.keys(m.cues[t]).forEach(function (mid) {
+        rows.push({ t: t, m: mid, n: m.cues[t][mid], share: m.cues[t][mid] / Math.max(1, m.hist[mid] || 1) });
+      });
     });
-    rows.sort(function (a, b) { return b.n - a.n; });
-    rows = rows.filter(function (r) { return r.n >= 2; }).slice(0, 18);
-    if (!rows.length) return '<p class="meta">还没形成规律（同一谜面词至少出现 2 次）。再补几条解析就会长出来。</p>';
-    return '<table><tr><th>谜面词</th><th>关联方法</th><th>出现次数</th><th>入口</th></tr>' +
+    /* 展示：双字词（≥2 例）优先；单字词要有区分度（占该法 25% 以上）才列出 */
+    rows = rows.filter(function (r) { return r.n >= 2 && (r.t.length >= 2 || r.share >= 0.25); });
+    rows.sort(function (a, b) {
+      var ab = (a.t.length >= 2 ? 0 : 1), bb = (b.t.length >= 2 ? 0 : 1);
+      return ab - bb || b.n - a.n || b.share - a.share;
+    });
+    rows = rows.slice(0, 16);
+    if (!rows.length) return '<p class="meta">还没形成规律（同一谜面词至少出现 2 次、且在该法例子里占两成以上）。再补几条解析就会长出来。</p>';
+    return '<table><tr><th>谜面词</th><th>关联方法</th><th>出现次数</th><th>占该法例数</th><th>入口</th></tr>' +
       rows.map(function (r) {
         return "<tr><td><b>" + esc(r.t) + "</b></td><td>" + tags([r.m]) + "</td><td>" + r.n +
-          '</td><td><a href="#/bank?tab=example&m=' + r.m + '">本法题</a></td></tr>';
+          "</td><td>" + Math.round(r.share * 100) + '%</td><td><a href="#/bank?tab=example&m=' + r.m + '">本法题</a></td></tr>';
       }).join("") + "</table>";
   }
   function learnBankHtml(s) {
@@ -1672,7 +1724,7 @@ function viewLearn() {
     LEARN_FLASH = learnFlash("ok", "<b>已入库并学习</b>：谜面「" + esc(draft.face) + "」" +
       (draft.cat ? "谜目「" + esc(draft.cat) + "」" : "") + "谜底「" + esc(draft.answer) + "」<br>" +
       "识别方法：" + (item.methods.length ? tags(item.methods) + "（" +
-        esc(item.methods.map(function (m) { return (item.methodHow[m] || [])[0] || ""; }).filter(Boolean).join("；")) + "）"
+        esc(item.methods.map(function (m) { return ((item.methodHow || {})[m] || [])[0] || ""; }).filter(Boolean).join("；")) + "）"
         : "未识别，先作相似例") +
       (extraNote ? "<br>" + extraNote : "") + learnStepsHtml(item) +
       "已计入当前策略：" + esc(learnModel().strategy) + "，下次解题即生效。");
@@ -2373,6 +2425,13 @@ function route() {
   else viewHome();
 }
 window.addEventListener("hashchange", route);
+/* 自学习内核对外接口：页面内部使用，也便于脚本化导入经验包与自测 */
+window.DengmiLearn = {
+  parseEntry: parseEntry, inferMethods: inferMethods, extractSteps: extractSteps,
+  validate: validateLearnEntry, add: learnAdd, model: learnModel, hint: learnHint,
+  replay: replayAccuracy, pack: learnPack, local: learnLocal, save: learnSaveLocal,
+  load: loadLearning, strategy: function () { return learnModel().strategy; }
+};
 route();
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });
