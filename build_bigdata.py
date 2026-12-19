@@ -239,5 +239,12 @@ def main():
     print(f"corr={len(corr)} cases={len(cases)} extra={extra_size}B meta={meta_size}B")
     print(f"data total={total}B ({total/1024:.0f}KB)")
 
+    # 经验库 data/learning.json 也放在 data/ 下：重建数据后一并重生，避免被清空
+    try:
+        import build_learning
+        build_learning.main()
+    except Exception as e:
+        print(f"[warn] 经验库未重建（{e}）；可单独运行 python3 build_learning.py")
+
 if __name__ == "__main__":
     main()
