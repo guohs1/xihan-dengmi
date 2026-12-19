@@ -49,7 +49,7 @@ async function onRequestPost(request) {
   try { body = await request.json(); } catch { return json({ error: { message: "请求体不是 JSON" } }, 400); }
   const { baseUrl, model, key, messages } = body || {};
   const wantStream = body?.stream === true;
-  const maxTokens = Math.min(Math.max(parseInt(body?.max_tokens) || 600, 1), 2000);
+  const maxTokens = Math.min(Math.max(parseInt(body?.max_tokens) || 600, 1), 4000);
   const temperature = typeof body?.temperature === "number"
     ? Math.min(Math.max(body.temperature, 0), 2) : 0.8;
   if (!baseUrl || !model || !key || !Array.isArray(messages) || !messages.length)
@@ -103,7 +103,7 @@ async function onRequestPost(request) {
     }
     const text = await res.text();
     clearTimeout(timer);
-    if (!res.ok) return upstreamError(res.status, text, "上游接口报错");
+    if (!res.ok) { const r=upstreamError(res.status, text, "上游接口报错"); const ra=res.headers.get("Retry-After"); if(ra) r.headers.set("Retry-After",ra); return r; }
     // 上游忽略 stream 直接回 JSON，或非流式正常响应：校验是 JSON 才透传
     try { JSON.parse(text); }
     catch { return upstreamError(res.status, text, "上游返回的不是 JSON（可能是网关错误页）"); }

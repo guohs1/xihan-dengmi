@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.5.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.6.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.5.1";
+var VER = "2.6.0";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -116,7 +116,7 @@ function signalHits(face, cat, extra) {
 }
 
 
-/* ================= 自学习内核（v2.5.1）：经验库 / 解析理解 / 策略迭代 =================
+/* ================= 自学习内核（v2.6.0）：经验库 / 解析理解 / 策略迭代 =================
    用户为谜题补一条解析，系统就要读懂它、把题与解析存进题库，并在之后的解题里调用。
    知识来源两条，走同一条学习管线：
      ① learn/corpus.json → build_learning.py → data/learning.json（全站经验库，构建期生成）
@@ -2300,7 +2300,7 @@ function llmText(v) {
   return "";
 }
 function llmReasoning(o) { return o ? llmText(o.reasoning_content || o.reasoning) : ""; }
-function callLLM(cfg, messages, maxTokens, onDelta) {
+function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   /* OpenRouter 推理模型思考占额度：抑制思考强度且不回传思考，防 max_tokens 被思考耗尽写不到 JSON。
      只对 OpenRouter 发送；其他渠道不认识该参数，上游报错时自动去掉重试（见下方 catch）。 */
   var useReasoning = cfg.provider === "openrouter" || /openrouter\.ai/i.test(cfg.baseUrl || "");
@@ -2343,7 +2343,10 @@ function callLLM(cfg, messages, maxTokens, onDelta) {
         if (!res.ok) {
           var em = (j.error && (j.error.message || j.error)) || j.message || ("HTTP " + res.status);
           if (typeof em !== "string") em = JSON.stringify(em);
-          throw new Error(em + "（HTTP " + res.status + "）");
+          var _e = new Error(em + "（HTTP " + res.status + "）"); _e.status = res.status;
+          var _ra = res.headers && res.headers.get("Retry-After");
+          if (_ra) _e.retryAfter = parseFloat(_ra) || 0;
+          throw _e;
         }
         var msg = j.choices && j.choices[0] && j.choices[0].message;
         var content = llmText(msg && msg.content);
@@ -2353,6 +2356,7 @@ function callLLM(cfg, messages, maxTokens, onDelta) {
         if (!content) throw new Error("模型未返回内容" +
           (llmSnippet(txt) ? "，响应摘要：" + llmSnippet(txt) : "（响应为空）"));
         if (onDelta) onDelta(content, reasoning);
+        if (j.choices[0].finish_reason === "length") content += "\n[[FINISH_LENGTH]]";
         /* content 里没 JSON 而思考里有完整 JSON 时也能提取：正文在前、思考附后 */
         return reasoning ? content + "\n" + reasoning : content;
       });
@@ -2425,6 +2429,60 @@ function callLLM(cfg, messages, maxTokens, onDelta) {
     return tryAttempt(false);
   });
 }
+
+/* ===== 统一模型调用层 v2.6.0（借鉴 WeduBoard MODEL-CALLS）=====
+   串行队列+最小间隔防批量限流；429/5xx/超时指数退避重试并遵守 Retry-After；
+   429 时自动切换到其他已存配置（failover）；参数不兼容自动去掉并记住；
+   finish_reason=length 时翻倍 max_tokens 重试；空正文重试一次。 */
+var _llmQueue = Promise.resolve(), _llmLastAt = 0, _paramBad = {};
+function _sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+function _isRetryable(e){var m=String((e&&e.message)||e);return (e&&[408,425,429,499,500,502,503,504].indexOf(e.status)>=0)||/429|502|503|504|超时|timed?\s*out|rate limit|限流|Failed to fetch|NetworkError/i.test(m);}
+function _is429(e){return (e&&e.status===429)||/429|rate limit|限流/i.test(String((e&&e.message)||e));}
+function callLLM(cfg, messages, maxTokens, onDelta){
+  var run=function(){return _callLLMInner(cfg,messages,maxTokens,onDelta,0);};
+  var p=_llmQueue.then(run,run);
+  _llmQueue=p.then(function(){},function(){});
+  return p;
+}
+function _callLLMInner(cfg,messages,maxTokens,onDelta,depth){
+  var gap=Math.max(0,3000-(Date.now()-_llmLastAt));
+  return _sleep(gap).then(function(){
+    _llmLastAt=Date.now();
+    var attemptNo=0;
+    function go(){
+      attemptNo++;
+      return callLLMOnce(cfg,messages,maxTokens,onDelta).then(function(txt){
+        if(/\[\[FINISH_LENGTH\]\]/.test(txt||"")){
+          var clean=String(txt).replace("[[FINISH_LENGTH]]","");
+          if(attemptNo<2 && (maxTokens||600)<4000)
+            return _sleep(800).then(function(){maxTokens=Math.min(4000,(maxTokens||600)*2);return go();});
+          return clean;
+        }
+        if(!String(txt||"").trim() && attemptNo<2) return _sleep(1000).then(go);
+        return txt;
+      }).catch(function(err){
+        var m=String((err&&err.message)||err);
+        if(/temperature|response_format|stream_options|max_tokens/i.test(m)&&/unknown|unrecognized|unsupported|not support|invalid/i.test(m)&&attemptNo<3){
+          _paramBad[cfg.baseUrl+"|"+cfg.model]=1; return _sleep(500).then(go);
+        }
+        if(_is429(err)&&depth<2){
+          var st=llmStore();
+          var alt=st.list.filter(function(x){return x.id!==cfg.id&&x.key&&x.baseUrl&&x.model;})[0];
+          if(alt&&onDelta)onDelta("（当前配置被限流，自动切换到「"+(alt.name||providerName(alt.provider))+"」重试…）","");
+          if(alt)return _sleep(1500).then(function(){return _callLLMInner(alt,messages,maxTokens,onDelta,depth+1);});
+        }
+        if(_isRetryable(err)&&attemptNo<3){
+          var wait=(err&&err.retryAfter)?Math.min(60000,err.retryAfter*1000):Math.min(30000,2000*Math.pow(2,attemptNo-1))+Math.random()*1000;
+          if(onDelta)onDelta("（上游限流/故障，"+Math.round(wait/1000)+" 秒后自动重试第 "+attemptNo+" 次…）","");
+          return _sleep(wait).then(go);
+        }
+        throw err;
+      });
+    }
+    return go();
+  });
+}
+
 function validateRiddle(r) {
   var errs = [];
   if (!r.face || !r.answer) errs.push("谜面或谜底为空");
@@ -2432,6 +2490,12 @@ function validateRiddle(r) {
   for (i = 0; i < (r.face || "").length; i++) faceSet[r.face[i]] = 1;
   for (i = 0; i < (r.answer || "").length; i++) { ch = r.answer[i]; if (faceSet[ch]) errs.push("面底相犯：底含面中字「" + ch + "」"); }
   if (r.category && /(打一字|\d+笔字)/.test(r.category) && norm(r.answer).length !== 1) errs.push("谜目为一字但谜底不是一字");
+  var need = strokeNeedOf(r.category || "");
+  if (need && _hanziMap && norm(r.answer).length === 1) {
+    var hit = _hanziMap[norm(r.answer)];
+    if (hit && hit[4] && hit[4] !== need) errs.push("笔画不符：谜目要求 " + need + " 笔，谜底「" + norm(r.answer) + "」为 " + hit[4] + " 画");
+    if (!hit) errs.push("笔画未核：谜底字不在汉字库，无法核对 " + need + " 笔要求");
+  }
   return errs;
 }
 
@@ -2626,6 +2690,7 @@ window.DengmiLearn = {
   local: learnLocal, save: learnSaveLocal,
   load: loadLearning, strategy: function () { return learnModel().strategy; }
 };
+var _ft=document.querySelector(".footer p"); if(_ft)_ft.innerHTML += " · 版本 v"+VER;
 route();
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });
