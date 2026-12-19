@@ -367,32 +367,40 @@ function learnModel() {
 function learnHint(face, cat, model, exclude) {
   model = model || learnModel();
   var f = norm(face), tokens = learnTokens(f);
-  var boost = {}, why = {}, rules = [];
+  var boost = {}, why = {}, rules = [], ck = norm(cat || "");
   if (!f || !model.enabled) return { boost: boost, why: why, rules: rules };
+  /* 留一法：exclude 里出现过的 (词, 方法) 计数要减掉该条自身的贡献，避免自证 */
+  function drop(t, m) {
+    return (exclude && exclude.tokens[t] && exclude.methods.indexOf(m) >= 0) ? 1 : 0;
+  }
+  function histOf(m) {
+    return Math.max(1, (model.hist[m] || 1) - (exclude && exclude.methods.indexOf(m) >= 0 ? 1 : 0));
+  }
   tokens.forEach(function (t) {
     var mp = model.cues[t];
     if (!mp) return;
     Object.keys(mp).forEach(function (m) {
-      var n = mp[m];
-      if (exclude && exclude.tokens[t] && exclude.methods.indexOf(m) >= 0) n -= 1;
+      var n = mp[m] - drop(t, m);
       if (n <= 0) return;
       var bonus = n >= 3 ? 2.4 : (n === 2 ? 1.6 : 1);
       boost[m] = (boost[m] || 0) + bonus;
       if (!why[m]) why[m] = [];
       var text = "经验库：谜面含「" + t + "」时该法出现 " + n + " 次";
       if (why[m].indexOf(text) < 0) why[m].push(text);
-      if (n >= 2) rules.push({ token: t, method: m, n: n, share: n / Math.max(1, model.hist[m] || 1) });
+      if (n >= 2) rules.push({ token: t, method: m, n: n, share: n / histOf(m) });
     });
   });
   Object.keys(boost).forEach(function (m) { boost[m] = Math.min(5, Math.round(boost[m] * 10) / 10); });
-  var cp = model.cats[norm(cat || "")];
+  var cp = model.cats[ck];
   if (cp) Object.keys(cp).forEach(function (m) {
-    if (cp[m] >= 2) {
+    /* 谜目先验同样做留一：同一谜目的测试题不能给自己加分 */
+    var n = cp[m] - (exclude && exclude.cat === ck && exclude.methods.indexOf(m) >= 0 ? 1 : 0);
+    if (n >= 2) {
       boost[m] = Math.min(6, (boost[m] || 0) + 1.2);
       if (!why[m]) why[m] = [];
-      var text2 = "经验库：谜目「" + cat + "」累计 " + cp[m] + " 例用此法";
+      var text2 = "经验库：谜目「" + cat + "」累计 " + n + " 例用此法";
       if (why[m].indexOf(text2) < 0) why[m].push(text2);
-      rules.push({ token: cat, method: m, n: cp[m], cat: true, share: cp[m] / Math.max(1, model.hist[m] || 1) });
+      rules.push({ token: cat, method: m, n: n, cat: true, share: n / histOf(m) });
     }
   });
   rules.sort(function (a, b) { return b.n - a.n; });
@@ -501,24 +509,38 @@ function solveLogVerdict(id, verdict, patch) {
   learnSaveLocal(st);
 }
 /* 回放自评：拿经验库自身当考题，看方法推荐 top1/top3 命中率（留一法，防止自证） */
-function replayAccuracy(model, extra) {
+function replayAccuracy(model, extra, opts) {
   model = model || learnModel();
-  var n = 0, top1 = 0, top3 = 0, fails = [];
-  model.items.forEach(function (it) {
+  opts = opts || {};
+  var n = 0, top1 = 0, top1Primary = 0, top3 = 0, fails = [];
+  /* 默认拿经验库自身做留一法回放；传 opts.items 可换成留出的测试集（模型只含训练条目） */
+  var list = (opts.items || model.items).map(function (it) {
+    return {
+      face: String(it.face || it.clue || ""),
+      cat: String(it.cat || it.category || ""),
+      methods: it.methods || [],
+      tokens: it.tokens || learnTokens(norm(it.face || it.clue || ""))
+    };
+  });
+  list.forEach(function (it) {
     if (!it.methods.length) return;
     n++;
     var corr = corrHits(it.face, extra), sig = signalHits(it.face, it.cat, extra);
-    var recs = recommendMethods(it.face, it.cat, extra, corr, sig,
-      { tokens: (function () { var t = {}; it.tokens.forEach(function (x) { t[x] = 1; }); return t; })(), methods: it.methods });
+    var tokMap = {};
+    it.tokens.forEach(function (x) { tokMap[x] = 1; });
+    var exclude = opts.holdout ? null
+      : { tokens: tokMap, methods: it.methods, cat: norm(it.cat) };
+    var recs = recommendMethods(it.face, it.cat, extra, corr, sig, exclude, model);
     var ids = recs.map(function (r) { return r.id; });
     if (it.methods.indexOf(ids[0]) >= 0) top1++;
+    if (ids[0] === it.methods[0]) top1Primary++;
     var inTop3 = it.methods.some(function (m) { return ids.slice(0, 3).indexOf(m) >= 0; });
     if (inTop3) top3++;
     else if (fails.length < 5) fails.push({ face: it.face, expect: it.methods.map(methodName).join("、"),
       got: ids.slice(0, 3).map(methodName).join("、") || "无推荐" });
   });
   var pct = function (x) { return n ? Math.round(x * 100 / n) : 0; };
-  return { n: n, top1: pct(top1), top3: pct(top3), fails: fails };
+  return { n: n, top1: pct(top1), top1Primary: pct(top1Primary), top3: pct(top3), fails: fails };
 }
 /* 解析文本拼给提示词用 */
 function analysisText(r) {
@@ -546,7 +568,7 @@ var META_CUES = { "无标记词": 1, "对应系统词": 1, "引文残句": 1, "�
 "虚词顿读": 1, "顿读分段": 1, "双线索并列": 1, "多线索并列": 1};
 /* 线索词命中 → 候选方法推荐（含理由）。返回 [{id,score,reasons[]}] 降序
    exclude：回放自评时排除该条自身对经验规律的贡献（留一法） */
-function recommendMethods(face, cat, extra, corr, signals, exclude) {
+function recommendMethods(face, cat, extra, corr, signals, exclude, model) {
 var f = norm(face), out = {};
 function add(id, score, reason) {
 if (!out[id]) out[id] = { id: id, score: 0, reasons: []};
@@ -583,7 +605,7 @@ if (cat && /功能二|冠性别/.test(cat)) add("m30", 3, "谜目含格式条件
   });
 });
 /* 学习加权：经验库的线索规律（谜面词 → 方法共现）与谜目先验 */
-var lm = learnModel();
+var lm = model || learnModel();
 if (lm && lm.enabled && lm.items.length) {
   var hint = learnHint(face, cat, lm, exclude);
   Object.keys(hint.boost).forEach(function (m) { add(m, hint.boost[m], hint.why[m][0]); });
@@ -1657,7 +1679,7 @@ function viewLearn() {
 
     "<h2>③ 我的题库（本机，" + st.items.length + " 条，解题时自动参与检索）</h2>" + learnBankHtml(st) +
 
-    "<h2>④ 回放自评（拿经验库自己当考题）</h2>" +
+    "<h2>④ 回放自评（样本内留一法，回归指标）</h2>" +
     '<div id="replayBox"><p class="meta">计算中…</p></div>' +
 
     "<h2>⑤ 解题记录与复盘</h2>" + learnLogHtml(st) +
@@ -1819,13 +1841,15 @@ function viewLearn() {
     var acc = replayAccuracy(model, extra);
     var box = document.getElementById("replayBox");
     if (!box) return;
-    box.innerHTML = '<p class="meta">用经验库 ' + acc.n + ' 条自身当考题（留一法），方法推荐 <b>top1 ' +
-      acc.top1 + "%</b>、<b>top3 " + acc.top3 + "%</b> 命中标注方法。</p>" +
+    box.innerHTML = '<p class="meta">样本内留一法回放（n=' + acc.n + '）：方法推荐 <b>top1 ' +
+      acc.top1 + '%</b>（标注首法 ' + acc.top1Primary + '%）、<b>top3 ' + acc.top3 +
+      '%</b> 命中标注方法。这是回归指标（看策略改动是否退化），不是留出测试；' +
+      '泛化评估用仓库里的 <code>node eval_learning.mjs</code>（5 折留出 + 同源排除）。</p>' +
       (acc.fails.length ? "<table><tr><th>回放未命中</th><th>应推荐</th><th>实际 top3</th></tr>" +
         acc.fails.map(function (x) {
           return "<tr><td>" + esc(x.face) + "</td><td>" + esc(x.expect) + "</td><td>" + esc(x.got) + "</td></tr>";
         }).join("") + "</table>" : '<p class="meta">全部回放命中，当前规律与推荐逻辑自洽。</p>') +
-      '<p class="meta">命中率低时，多半是同类解析太少：继续补解析即可抬高（这就是「自我迭代」的度量）。</p>';
+      '<p class="meta">命中率低时，多半是同类解析太少或解析没写清操作；补样本后重算即可（这就是「自我迭代」的度量）。</p>';
   }).catch(function () {
     var box = document.getElementById("replayBox");
     if (box) box.innerHTML = '<p class="meta">回放自评需要加载对应表数据，当前网络不可用，稍后重试。</p>';
@@ -2429,7 +2453,8 @@ window.addEventListener("hashchange", route);
 window.DengmiLearn = {
   parseEntry: parseEntry, inferMethods: inferMethods, extractSteps: extractSteps,
   validate: validateLearnEntry, add: learnAdd, model: learnModel, hint: learnHint,
-  replay: replayAccuracy, pack: learnPack, local: learnLocal, save: learnSaveLocal,
+  build: buildLearnModel, replay: replayAccuracy, pack: learnPack,
+  local: learnLocal, save: learnSaveLocal,
   load: loadLearning, strategy: function () { return learnModel().strategy; }
 };
 route();
