@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.5.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.5.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.5.0";
+var VER = "2.5.1";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -116,7 +116,7 @@ function signalHits(face, cat, extra) {
 }
 
 
-/* ================= 自学习内核（v2.5.0）：经验库 / 解析理解 / 策略迭代 =================
+/* ================= 自学习内核（v2.5.1）：经验库 / 解析理解 / 策略迭代 =================
    用户为谜题补一条解析，系统就要读懂它、把题与解析存进题库，并在之后的解题里调用。
    知识来源两条，走同一条学习管线：
      ① learn/corpus.json → build_learning.py → data/learning.json（全站经验库，构建期生成）
@@ -308,6 +308,7 @@ function learnItemsOf(arr, origin) {
       steps: extractSteps(explain),
       source: String(raw.source || (origin === "mine" ? "我的题库" : "经验库")),
       at: raw.at || "",
+      note: String(raw.note || ""),
       origin: origin
     });
   });
@@ -1618,7 +1619,96 @@ function learnPack() {
     })
   };
 }
+/* ---- 个人备份（换设备迁移）：只含本机数据，不含全站经验库与 API Key ---- */
+function learnBackup() {
+  var st = learnLocal();
+  return {
+    schema: "dengmi-learn-backup-1",
+    version: VER,
+    exported: new Date().toISOString(),
+    note: "溪寒灯谜个人备份：我的题库、解题记录、学习开关。恢复只写本机 localStorage，" +
+          "不改全站经验库，也不含模型 API Key。",
+    settings: { enabled: st.enabled },
+    items: st.items.map(function (x) {
+      return { face: x.face, cat: x.cat, answer: x.answer, explain: x.explain || "",
+               methods: x.methods || [], source: x.source || "", at: x.at || "", note: x.note || "" };
+    }),
+    log: st.log
+  };
+}
+function learnRestorePayload(raw) {
+  var p = typeof raw === "string" ? JSON.parse(raw) : raw;
+  if (!p || typeof p !== "object") throw new Error("备份内容不是 JSON 对象");
+  var items = Array.isArray(p) ? p : (Array.isArray(p.items) ? p.items : []);
+  return {
+    items: items,
+    log: (!Array.isArray(p) && Array.isArray(p.log)) ? p.log : [],
+    settings: (!Array.isArray(p) && p.settings && typeof p.settings === "object") ? p.settings : {}
+  };
+}
+/* 恢复前预览：按“面+目”算新增/冲突/相同，冲突列出前 5 条 */
+function learnBackupPreview(raw) {
+  var p = learnRestorePayload(raw);
+  var inc = learnItemsOf(p.items, "mine");
+  var local = {};
+  learnLocal().items.forEach(function (x) { local[norm(x.face) + "|" + norm(x.cat)] = x; });
+  var out = { total: inc.length, added: 0, conflict: 0, same: 0,
+    log: p.log.length, enabled: p.settings.enabled, conflicts: [] };
+  inc.forEach(function (x) {
+    var k = norm(x.face) + "|" + norm(x.cat), cur = local[k];
+    if (!cur) { out.added++; return; }
+    if (norm(cur.answer) === norm(x.answer) && String(cur.explain || "") === String(x.explain || "")) out.same++;
+    else {
+      out.conflict++;
+      if (out.conflicts.length < 5) out.conflicts.push({ face: x.face, from: cur.answer, to: x.answer });
+    }
+  });
+  return out;
+}
+/* 恢复：merge=本机独有保留、同面同目以备份为准；replace=清空本机题库与记录后写入 */
+function learnRestore(raw, mode) {
+  var p = learnRestorePayload(raw);
+  var inc = learnItemsOf(p.items, "mine").map(function (x) {
+    return {
+      id: "u" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36),
+      face: x.face, cat: x.cat, answer: x.answer, explain: x.explain, note: x.note || "",
+      methods: x.methods, methodNames: x.methods.map(methodName),
+      source: x.source || "个人备份", at: x.at || new Date().toISOString().slice(0, 10)
+    };
+  });
+  var st = learnLocal();
+  if (mode === "replace") {
+    st.items = inc;
+    st.log = p.log.slice(0, 300);
+  } else {
+    var byKey = {};
+    st.items.forEach(function (x) { byKey[norm(x.face) + "|" + norm(x.cat)] = x; });
+    inc.forEach(function (x) { byKey[norm(x.face) + "|" + norm(x.cat)] = x; });
+    st.items = Object.keys(byKey).map(function (k) { return byKey[k]; });
+    var logById = {};
+    st.log.concat(p.log).forEach(function (r) {
+      if (!r || typeof r !== "object") return;
+      var id = r.id || ("x" + hash8(String(r.face) + String(r.at) + String(r.answer)));
+      if (!logById[id]) logById[id] = r;
+    });
+    st.log = Object.keys(logById).map(function (k) { return logById[k]; })
+      .sort(function (a, b) { return String(b.at || "").localeCompare(String(a.at || "")); })
+      .slice(0, 300);
+  }
+  if (typeof p.settings.enabled === "boolean") st.enabled = p.settings.enabled;
+  st.updated = new Date().toISOString();
+  learnSaveLocal(st);
+  return { items: st.items.length, log: st.log.length, enabled: st.enabled };
+}
 function learnFlash(kind, html) { return '<div class="feedback show ' + kind + '">' + html + "</div>"; }
+function downloadJson(obj, name) {
+  var blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+}
 function learnStepsHtml(item) {
   if (!item.steps || !item.steps.length) return "";
   return "<table><tr><th>谜面分段</th><th>操作</th><th>原文片段</th><th>所得</th></tr>" +
@@ -1670,21 +1760,40 @@ function viewLearn() {
     '<div class="toolbar" style="align-items:start">' +
     '<div class="field grow" style="flex-basis:100%"><label for="learnPaste">支持「谜面/谜目/谜底/解析」分行，或一行写完</label>' +
     '<textarea id="learnPaste" rows="3" placeholder="谜面：十字街头门口会&#10;谜目：二字手机APP&#10;谜底：千问&#10;解析：十字取十，街头取首笔撇，撇+十=千；门+口会合成问。"></textarea></div>' +
-    '<div class="btnrow" style="margin:0"><button class="btn ghost" type="button" id="learnParseBtn">识别并入库</button>' +
-    '<button class="btn plain" type="button" id="learnImportBtn">批量导入 JSON</button>' +
-    '<input type="file" id="learnFile" accept=".json,application/json" hidden>' +
-    '<button class="btn plain" type="button" id="learnExport">导出经验包（扩充全站经验库用）</button></div></div>' +
+    '<div class="btnrow" style="margin:0"><button class="btn ghost" type="button" id="learnParseBtn">识别并入库</button></div></div>' +
 
-    "<h2>② 已学规律（谜面词 → 方法，出现 ≥2 次才算规律）</h2>" + learnRulesHtml(model) +
+    "<h2>② 备份与迁移</h2>" +
+    '<h3>个人备份（换设备 / 重装浏览器）</h3>' +
+    '<p class="meta">备份含：我的题库 ' + st.items.length + ' 条、解题记录 ' + st.log.length +
+    " 条、学习开关；<b>不含</b>全站经验库与模型 API Key。恢复只写本机，不影响全站数据。" +
+    "同面同目的冲突默认以备份为准（合并模式），也可选覆盖模式完全用备份替换。</p>" +
+    '<div class="btnrow"><button class="btn" type="button" id="learnBackupExport">导出全量备份</button>' +
+    '<button class="btn plain" type="button" id="learnRestorePick">恢复备份文件</button>' +
+    '<input type="file" id="learnRestoreFile" accept=".json,application/json" hidden>' +
+    '<button class="btn plain" type="button" id="learnBackupPasteBtn">粘贴备份文本</button></div>' +
+    '<div id="learnBackupPaste" hidden><div class="field grow" style="margin-top:8px">' +
+    '<label for="learnBackupText">把备份 JSON 贴进来（手机→电脑不用传文件）</label>' +
+    '<textarea id="learnBackupText" rows="3" placeholder=\'{"schema":"dengmi-learn-backup-1","items":[…],"log":[…],"settings":{"enabled":true}}\'></textarea></div>' +
+    '<div class="btnrow"><button class="btn plain" type="button" id="learnBackupPreviewBtn">解析并预览</button></div></div>' +
+    '<div id="learnRestoreBox"></div>' +
 
-    "<h2>③ 我的题库（本机，" + st.items.length + " 条，解题时自动参与检索）</h2>" + learnBankHtml(st) +
+    '<h3>经验包（贡献全站经验库）</h3>' +
+    '<p class="meta">经验包只含条目（面/目/底/方法/解析），格式与 <code>learn/corpus.json</code> 的 items 兼容。' +
+    "导入只进本机题库；要全站共享需并入 corpus 后运行 <code>python3 build_learning.py</code> 并升版本发布。</p>" +
+    '<div class="btnrow"><button class="btn plain" type="button" id="learnExport">导出经验包</button>' +
+    '<button class="btn plain" type="button" id="learnImportBtn">导入经验包文件</button>' +
+    '<input type="file" id="learnFile" accept=".json,application/json" hidden></div>' +
 
-    "<h2>④ 回放自评（样本内留一法，回归指标）</h2>" +
+    "<h2>③ 已学规律（谜面词 → 方法，出现 ≥2 次才算规律）</h2>" + learnRulesHtml(model) +
+
+    "<h2>④ 我的题库（本机，" + st.items.length + " 条，解题时自动参与检索）</h2>" + learnBankHtml(st) +
+
+    "<h2>⑤ 回放自评（样本内留一法，回归指标）</h2>" +
     '<div id="replayBox"><p class="meta">计算中…</p></div>' +
 
-    "<h2>⑤ 解题记录与复盘</h2>" + learnLogHtml(st) +
+    "<h2>⑥ 解题记录与复盘</h2>" + learnLogHtml(st) +
 
-    "<h2>⑥ 学习开关</h2>" +
+    "<h2>⑦ 学习开关</h2>" +
     '<label class="meta"><input type="checkbox" id="learnToggle"' + (st.enabled ? " checked" : "") +
     "> 启用经验学习（关闭后解题只用知识库与题库，不用已学经验）</label>" +
     '<div class="btnrow"><button class="btn plain" type="button" id="clearMine">清空我的题库</button>' +
@@ -1796,23 +1905,82 @@ function viewLearn() {
       var items = Array.isArray(pack) ? pack : (pack.items || []);
       if (!items.length) { document.getElementById("learnOut").innerHTML = learnFlash("bad", "文件里没有 items 数组。"); return; }
       var res = learnAdd(items, "import");
-      LEARN_FLASH = learnFlash("ok", "批量导入：新增 " + res.added.length + " 条" +
+      LEARN_FLASH = learnFlash("ok", "经验包导入：新增 " + res.added.length + " 条" +
         (res.skipped.length ? "，跳过 " + res.skipped.length + " 条（" + esc(res.skipped.slice(0, 3).join("；")) + "）" : "") +
-        "。当前策略 " + esc(learnModel().strategy) + "。");
+        "。当前策略 " + esc(learnModel().strategy) + "。要全站共享请并入 corpus 后重建。");
       refresh();
     };
     r.readAsText(f);
   };
   document.getElementById("learnExport").onclick = function () {
     var pack = learnPack();
-    var blob = new Blob([JSON.stringify(pack, null, 2)], { type: "application/json" });
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = "dengmi-learning-pack.json"; a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
-    LEARN_FLASH = learnFlash("ok", "已导出 " + pack.items.length + " 条。把它并入 <code>learn/corpus.json</code> 的 items，" +
+    downloadJson(pack, "dengmi-learning-pack.json");
+    LEARN_FLASH = learnFlash("ok", "已导出经验包 " + pack.items.length + " 条。把它并入 <code>learn/corpus.json</code> 的 items，" +
       "运行 <code>python3 build_learning.py</code>，再升 SW 缓存版本，即完成一次「升级」。");
     refresh();
   };
+  /* ---- 个人备份：导出 / 文件恢复 / 粘贴恢复（含合并、覆盖两种模式） ---- */
+  document.getElementById("learnBackupExport").onclick = function () {
+    var b = learnBackup();
+    downloadJson(b, "dengmi-learn-backup-" + new Date().toISOString().slice(0, 10) + ".json");
+    LEARN_FLASH = learnFlash("ok", "已导出个人备份：题库 " + b.items.length + " 条、解题记录 " +
+      b.log.length + " 条、学习开关。换设备时用「恢复备份文件 / 粘贴备份文本」导入即可。");
+    refresh();
+  };
+  document.getElementById("learnRestorePick").onclick = function () {
+    document.getElementById("learnRestoreFile").click();
+  };
+  document.getElementById("learnRestoreFile").onchange = function () {
+    var f = this.files && this.files[0];
+    if (!f) return;
+    var r = new FileReader();
+    r.onload = function () { showRestore(String(r.result)); };
+    r.readAsText(f);
+  };
+  document.getElementById("learnBackupPasteBtn").onclick = function () {
+    var box = document.getElementById("learnBackupPaste");
+    box.hidden = !box.hidden;
+  };
+  document.getElementById("learnBackupPreviewBtn").onclick = function () {
+    showRestore(document.getElementById("learnBackupText").value.trim());
+  };
+  function showRestore(raw) {
+    var box = document.getElementById("learnRestoreBox");
+    if (!raw) { box.innerHTML = learnFlash("bad", "先把备份 JSON 贴进来，或选择备份文件。"); return; }
+    var payload, preview;
+    try {
+      payload = learnRestorePayload(raw);
+      preview = learnBackupPreview(payload);
+    } catch (err) {
+      box.innerHTML = learnFlash("bad", "备份解析失败：" + esc(err.message));
+      return;
+    }
+    if (!preview.total && !preview.log) {
+      box.innerHTML = learnFlash("bad", "这份备份里既没有条目也没有解题记录。");
+      return;
+    }
+    box.innerHTML = '<div class="notice">可恢复：条目 ' + preview.total + " 条（新增 <b>" + preview.added +
+      "</b>、冲突 <b>" + preview.conflict + "</b>、相同 " + preview.same + "），解题记录 " + preview.log + " 条" +
+      (typeof preview.enabled === "boolean" ? "，学习开关 " + (preview.enabled ? "开" : "关") : "") + "。</div>" +
+      (preview.conflicts.length ? "<table><tr><th>冲突谜面</th><th>本机谜底</th><th>备份谜底</th></tr>" +
+        preview.conflicts.map(function (c) {
+          return "<tr><td>" + esc(c.face) + "</td><td>" + esc(c.from) + "</td><td>" + esc(c.to) + "</td></tr>";
+        }).join("") + "</table>" : "") +
+      '<label class="meta"><input type="radio" id="restoreModeMerge" name="restoreMode" value="merge" checked> ' +
+      "合并：保留本机独有条目，同面同目以备份为准</label><br>" +
+      '<label class="meta"><input type="radio" id="restoreModeReplace" name="restoreMode" value="replace"> ' +
+      "覆盖：清空本机题库与解题记录后写入备份</label>" +
+      '<div class="btnrow"><button class="btn" type="button" id="learnRestoreGo">确认恢复</button></div>';
+    var payloadJson = JSON.stringify(payload);
+    document.getElementById("learnRestoreGo").onclick = function () {
+      var mode = document.getElementById("restoreModeReplace").checked ? "replace" : "merge";
+      var res = learnRestore(payloadJson, mode);
+      LEARN_FLASH = learnFlash("ok", "恢复完成（" + (mode === "merge" ? "合并" : "覆盖") + "）：本机题库 " +
+        res.items + " 条、解题记录 " + res.log + " 条、学习开关" + (res.enabled ? "开" : "关") +
+        "。已重算策略：" + esc(learnModel().strategy) + "；解题会立即使用新经验。");
+      refresh();
+    };
+  }
   document.getElementById("learnToggle").onchange = function () {
     var s = learnLocal(); s.enabled = this.checked; learnSaveLocal(s);
     LEARN_FLASH = learnFlash("info", s.enabled ? "已启用经验学习。" : "已暂停经验学习：解题只用知识库与题库。");
@@ -2454,6 +2622,7 @@ window.DengmiLearn = {
   parseEntry: parseEntry, inferMethods: inferMethods, extractSteps: extractSteps,
   validate: validateLearnEntry, add: learnAdd, model: learnModel, hint: learnHint,
   build: buildLearnModel, replay: replayAccuracy, pack: learnPack,
+  backup: learnBackup, previewBackup: learnBackupPreview, restore: learnRestore,
   local: learnLocal, save: learnSaveLocal,
   load: loadLearning, strategy: function () { return learnModel().strategy; }
 };

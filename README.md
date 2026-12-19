@@ -1,11 +1,11 @@
-# 溪寒灯谜（xihan.codes）v2.5.0 · 本地版
+# 溪寒灯谜（xihan.codes）v2.5.1 · 本地版
 
 定位：**AI 解谜助手**——依据方法库与大题库作答的辅助答题资料站。
 纯静态前端（原生 HTML/CSS/JS，无构建步骤）+ Cloudflare Pages Functions 代理。
 **当前状态：只在本地，未上线、未推 GitHub、未动域名，等用户点头。**
 
 设计：白底细边框、表格化、无渐变光晕，中文思源黑体，移动端适配，
-缓存版本号与 SW 一起升（v2.5.0），HTML network-first，大题库分片运行时缓存。
+缓存版本号与 SW 一起升（v2.5.1），HTML network-first，大题库分片运行时缓存。
 
 ## 本地预览
 
@@ -39,7 +39,7 @@ python3 -m http.server 8765
 4. **大模型 BYOK（#/settings）**：预设 DeepSeek/通义千问/智谱 GLM/讯飞星火/
    OpenAI + 自定义 OpenAI 兼容接口；Key 只存 localStorage；直连/代理双模式。
    AI 出谜（#/ai）为辅助练习。
-5. **经验库与自学习（#/learn，v2.5.0 新增）**：用户补一条解析，系统即读懂并沉淀：
+5. **经验库与自学习（#/learn，v2.5.1 新增）**：用户补一条解析，系统即读懂并沉淀：
    - **入库**：填谜面/谜目/谜底/解析，或粘贴整段文本自动识别、批量导入 JSON；
      先按面底不犯、谜目字数、笔画等硬规则校验，通过后存本机「我的题库」。
    - **读懂解析**：操作词词表推断方法链（去/加/取半/谐音/借代…），并拆成
@@ -51,6 +51,10 @@ python3 -m http.server 8765
      不是留出测试；实测见下方「评测口径」——留出法 top3 +6~11pp、top1 +0~6pp，
      32 条种子样本很小，只能当方向性参考，不能当准确率承诺。
    - **复盘**：AI 作答后 ✓/✗ 判定留档；✗ 时补正解与解析即学习，错误标签统计在案。
+   - **备份与迁移（v2.5.1）**：「个人备份」导出 `{schema,version,exported,settings,items,log}`，
+     含我的题库/解题记录/学习开关；恢复支持**文件或文本粘贴**、**合并/覆盖**两种模式，
+     冲突按“面+目”先预览（本机谜底 → 备份谜底）再执行；只写本机，不含全站经验库与 API Key。
+     「经验包」单独作为**贡献全站**入口，格式与 `learn/corpus.json` 的 items 兼容。
    - **升级为全站经验**：导出经验包 → 并入 `learn/corpus.json` →
      `python3 build_learning.py` → 升 SW 版本号发布。
 6. **PWA**：manifest + service worker + SVG 图标 + 移动端适配。
@@ -83,7 +87,7 @@ python3 -m http.server 8765
 
 ## 文件结构
 
-- `index.html` 入口（资源 ?v=2.5.0）
+- `index.html` 入口（资源 ?v=2.5.1）
 - `style.css` / `app.js` 单页应用（app.js 内含自学习内核与经验库页）
 - `data.js` 由 `build_data.py` 从 `~/workspace/dengmi/灯谜知识库.json` 生成
 - `data/*.json` 由 `build_bigdata.py` 从 `~/workspace/dengmi-data/` 生成
@@ -91,7 +95,7 @@ python3 -m http.server 8765
 - `learn/corpus.json` 经验库源数据（可手改：面/目/底/解析）
 - `build_learning.py` 校验去重后生成 `data/learning.json`（勿手改生成物）
 - `eval_learning.mjs` 评测脚本（Node 18+：样本内留一法 + 5 折留出 + 同源排除）
-- `manifest.webmanifest` + `sw.js`（缓存 dengmi-v2.5.0）+ `assets/icon.svg`
+- `manifest.webmanifest` + `sw.js`（缓存 dengmi-v2.5.1）+ `assets/icon.svg`
 - `functions/api/llm.js` Pages Function BYOK 代理（与根目录 `_worker.js` 成对同步）
 
 ## 已知缺口
@@ -105,15 +109,27 @@ python3 -m http.server 8765
 5. 经验库种子 32 条取自站内已带解析的例谜（航天员/千里牵念两条待核不入库）；
    解析推断靠操作词词表，个别写法（如「漏字法」）需补词表才能识别。
 
-## 自测（2026-12-19，v2.5.0）
+## 数据存在哪里 / 怎么迁移
 
-- Node + 轻量 DOM stub 跑真实 `app.js`：52 项全过（首页/经验库/方法库/单元/题库三 tab+
-  我的题库/AI 出谜/设置/使用说明八条路由、自由文本识别、解析推断方法链、逐段步骤、
-  面底相犯与字数拦截、入库去重/纠错覆盖、策略版本变化、线索规律命中、
-  原题命中经验条目、回放自评）。同时保留 v2.1.0 的 jsdom 38 项结论。
-- 真实浏览器（本机 Chrome + CDP）端到端 27 项全过：经验库页渲染、页面内入库、
-  解题原题命中「已学解析」、我的题库 tab、刷新后 localStorage 持久化、
-  面底相犯表单拦截、页面截图、控制台 0 异常。
+| 数据 | 位置 | 换设备 |
+|---|---|---|
+| 全站经验库（32 条种子） | `learn/corpus.json` → `data/learning.json`（静态只读） | 随发布共享 |
+| 我的题库 / 解题记录 / 学习开关 | localStorage `dengmi_learn` | 需备份迁移 |
+| 收藏与纠错列表 | localStorage `dengmi_saved` | 暂未纳入备份（P1） |
+| 模型 API Key | localStorage `dengmi_llms` | 不迁移（安全考虑） |
+
+换设备：旧机「经验库 → 个人备份 → 导出全量备份」→ 新机「恢复备份文件」或
+「粘贴备份文本」→ 预览冲突 → 选合并/覆盖 → 确认。备份只含本机数据，
+不含全站经验库与 Key；恢复不会改动全站数据。
+
+## 自测（2026-12-19，v2.5.1）
+
+- Node + 轻量 DOM stub 跑真实 `app.js`：70 项全过（八条路由、自由文本识别、解析推断、
+  逐段步骤、面底相犯/字数拦截、入库去重与纠错覆盖、策略版本、线索规律、原题命中、
+  回放自评、个人备份导出/预览/合并/覆盖/文本导入/旧格式兼容/坏数据不崩、两入口分离）。
+- 真实浏览器（本机 Chrome + CDP）端到端 34 项全过：经验库渲染、页面内入库、
+  原题命中「已学解析」、我的题库 tab、刷新后持久化、面底相犯拦截、
+  备份粘贴→预览→覆盖恢复→导出、截图、控制台 0 异常。
 - 未验证：真实大模型 API 调用（需用户 Key）、代理模式真实转发（部署后验证）、
   手机真机布局、弱网分片加载耗时。
 

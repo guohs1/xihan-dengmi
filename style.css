@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.5.0 — 白底细边框、表格化、无渐变光晕 */
+/* 溪寒灯谜 v2.5.1 — 白底细边框、表格化、无渐变光晕 */
 :root{
   --ink:#1a2332; --muted:#5b6575; --line:#d9dee6; --bg:#ffffff; --soft:#f7f8fa;
   --accent:#8c2f26; --accent-soft:#fdf1ef; --gold:#9a7b1c; --ok:#1e7a3c; --bad:#b03a2e;
@@ -127,7 +127,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 }
 .streambox{white-space:pre-wrap;word-break:break-all;background:#faf7f2;border:1px solid var(--line,#ddd);border-radius:6px;padding:10px 12px;max-height:260px;overflow:auto;font-size:13px;line-height:1.6;color:#555}
 
-/* v2.5.0 经验库：策略版本较长、解析表格要能换行 */
+/* v2.5.1 经验库：策略版本较长、解析表格要能换行 */
 code{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:13px}
 .stat b{word-break:break-all}
 .riddlebox .feedback{margin-top:10px}

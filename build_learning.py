@@ -13,7 +13,7 @@ import json, pathlib, re, sys, datetime
 ROOT = pathlib.Path(__file__).parent
 SRC = ROOT / "learn" / "corpus.json"
 OUT = ROOT / "data" / "learning.json"
-VERSION = "2.5.0"
+VERSION = "2.5.1"
 
 PUNCT = r"[\s，。、·・；：！？,.!?;:\"'“”‘’（）()《》〈〉「」『』]"
 
