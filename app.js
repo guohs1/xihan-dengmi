@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.6.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.6.4 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.6.3";
+var VER = "2.6.4";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -116,7 +116,7 @@ function signalHits(face, cat, extra) {
 }
 
 
-/* ================= 自学习内核（v2.6.3）：经验库 / 解析理解 / 策略迭代 =================
+/* ================= 自学习内核（v2.6.4）：经验库 / 解析理解 / 策略迭代 =================
    用户为谜题补一条解析，系统就要读懂它、把题与解析存进题库，并在之后的解题里调用。
    知识来源两条，走同一条学习管线：
      ① learn/corpus.json → build_learning.py → data/learning.json（全站经验库，构建期生成）
@@ -621,6 +621,32 @@ return Object.keys(out).map(function (k) {
   return r;
 }).sort(function (a, b) { return b.score - a.score;}).slice(0, 6);
 }
+
+/* 解析部件库（v2.6.4）：记解析部件而非整题。触发词/字命中→可套用部件，
+   遇含相同字的新题直接套部件再组合；部件只是积木，须与全题扣合复核。 */
+function partsFor(face, limit) {
+  var f = norm(face); if (!f || !D.parts) return [];
+  var scored = [];
+  D.parts.forEach(function (p) {
+    var best = 0, hit = "";
+    p.triggers.forEach(function (t) {
+      var sc = 0;
+      if (f.indexOf(t) >= 0) sc = t.length >= 3 ? t.length * 3 : (t.length === 2 ? 5 : 1.6);
+      else if (t.length >= 2 && t.length <= 3 && f.indexOf(t[0]) >= 0 && /[后下前上中边头尾首末里外]/.test(t) &&
+               /[后下前上中边头尾首末里外]/.test(f)) sc = 2.2; /* 同字+方位词异位命中 */
+      if (sc > best) { best = sc; hit = t; }
+    });
+    if (best > 0) scored.push({ p: p, score: best, hit: hit });
+  });
+  scored.sort(function (a, b) { return b.score - a.score; });
+  var seen = {}, out = [];
+  scored.forEach(function (x) {
+    var k = x.hit + "|" + x.p.part;
+    if (seen[k] || out.length >= (limit || 14)) return;
+    seen[k] = 1; out.push(x);
+  });
+  return out;
+}
 function bigrams(s) { var r = {}; for (var i = 0; i + 1 < s.length; i++) r[s.slice(i, i + 2)] = 1; return r;}
 /* 题库相似例谜：同题/子串/字重合/双字组重合/同谜目/同推荐方法 加权排序 */
 function similarRiddles(face, cat, methodIds, limit) {
@@ -938,6 +964,7 @@ var sims = bigSimilar(p.face, p.cat, recIds, extra, big);
 var learnedSims = sims.filter(function (x) { return x.learned; }).slice(0, 3);
 var hz = hanziChecks(p.face, p.cat, sims, hanzi);
 var kwUnits = searchUnits(p.face).slice(0, 6);
+var partHits = partsFor(p.face, 14);
 var ms = Math.max(1, Math.round(performance.now() - tLoad));
 var loadMs = Math.round(tLoad - t0);
 var exacts = sims.filter(function (x) { return x.score >= 100;});
@@ -1016,6 +1043,14 @@ esc(e.r) + "</td><td>" + tags(e.m) + "</td></tr>";
 } else {
 html += '<div class="notice">谜面未命中对应表（地支生肖/天干五行/地名简称/年龄别称/借代集）与迁移信号词。</div>';
 }
+if (partHits.length) {
+html += "<h2>④+ 解析部件库命中（可套用积木）</h2><table><tr><th>命中触发</th><th>部件</th><th>操作（解析片段）</th><th>来源题</th></tr>" +
+partHits.map(function (x) {
+return "<tr><td><b>" + esc(x.hit) + "</b></td><td><b>" + esc(x.p.part) + "</b></td><td>" +
+esc(x.p.op) + "</td><td>" + esc(x.p.from) + "</td></tr>";
+}).join("") + "</table>" +
+'<p class="meta">部件来自已确认题目的解析拆解：新题含相同字/词时可直接套用再组合，但须与全题逐段扣合、笔画与面底不犯复核，套不通就弃。</p>';
+}
 if (kwUnits.length) {
 html += "<h2>⑤ 相关知识单元</h2><table><tr><th>编号</th><th>标题</th><th>摘要</th></tr>" +
 kwUnits.map(function (u) {
@@ -1037,7 +1072,7 @@ bindReveal(out);
 var btn = document.getElementById("aiSolveBtn");
 if (btn) btn.onclick = function () {
 aiSolve(p, { recs: recs, sims: sims, corr: corr, signals: signals, hz: hz, extra: extra,
-  learned: learnedSims, rules: hint.rules.filter(function (r) { return r.share >= 0.15; }),
+  learned: learnedSims, parts: partHits, rules: hint.rules.filter(function (r) { return r.share >= 0.15; }),
   strategy: lm? lm.strategy: "" }, btn);
 };
 }).catch(function (err) {
@@ -1079,6 +1114,9 @@ return "- 谜面「" + x.face + "」谜目「" + x.cat + "」谜底「" + x.answ
 (x.methods && x.methods.length? " 方法:" + x.methods.map(methodName).join("、"): "") +
 (x.explain? "\n  已学解析：" + String(x.explain).slice(0, 240): "");
 }).join("\n");
+var partCtx = (ctx.parts || []).map(function (x) {
+return "- 触发「" + x.hit + "」→部件「" + x.p.part + "」：" + x.p.op + "（源：" + x.p.from + "）";
+}).join("\n");
 var ruleCtx = (ctx.rules || []).slice(0, 6).map(function (r) {
 return "- " + (r.cat? ("谜目「" + r.token + "」"): ("谜面含「" + r.token + "」")) +
 " 时常用 " + methodName(r.method) + "（经验 " + r.n + " 例）";
@@ -1101,12 +1139,14 @@ return String(a).split("（")[0]; }).join("；") + "\n" +
 "硬规则：面底不犯（谜底不得含谜面中任何字，含通假）；谜目字数/类别/笔画须匹配并核对；" +
 "别解成立、扣合唯一、无抛荒踏空；待核候选与错题复盘中的错误猜测不得当作确解引用。" +
 "推不通就标存疑与置信，不硬编解析。" +
+"解析部件库用法：部件是已确认解析拆出的积木（如雪下→彐、兔→卯、个个→⺮），新题含相同字/词时优先套用部件再组合成底；只套部件不套整题答案，套用后须逐段覆盖谜面并复核笔画/面底不犯，套不通弃用并标疑点。" +
 "已学经验用法：优先沿用「同类已学解析」的扣合路径、分段方式与重组顺序；线索规律只用于排候选顺序，不能当答案证据。" +
 "输出要求：禁止输出思考过程，禁止解释文字，禁止markdown代码块，只输出一个JSON对象本身。";
 var user = "" + p.face + "\n" + (p.cat || "未给出") + "\n" +
 "\n\n站内候选方法：\n" + (methodCtx || "无直接命中，考虑会意/借代类别解") +
 "\n\n站内相似条目（字谜/歇后语/例谜检索）：\n" + (simCtx || "无") +
 "\n\n已学经验（同类谜题与用户补齐的解析）：\n" + (learnedCtx || "无") +
+"\n\n解析部件库命中（可套用积木）：\n" + (partCtx || "无") +
 "\n\n从经验库学到的线索规律：\n" + (ruleCtx || "无") +
 "\n\n对应表与迁移信号：\n" + (corrCtx || "无命中") +
 "\n\n汉字库离线校验：\n" + (hzCtx || "无") +
@@ -2584,7 +2624,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   });
 }
 
-/* ===== 统一模型调用层 v2.6.3（借鉴 WeduBoard MODEL-CALLS）=====
+/* ===== 统一模型调用层 v2.6.4（借鉴 WeduBoard MODEL-CALLS）=====
    串行队列+最小间隔防批量限流；429/5xx/超时指数退避重试并遵守 Retry-After；
    429 时自动切换到其他已存配置（failover）；参数不兼容自动去掉并记住；
    finish_reason=length 时翻倍 max_tokens 重试；空正文重试一次。 */
