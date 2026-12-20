@@ -81,7 +81,7 @@ export async function onRequestPost({ request }) {
       body: JSON.stringify(Object.assign({ model, messages, temperature, max_tokens: maxTokens, stream: wantStream },
           // OpenRouter reasoning 抑制参数透传（白名单校验，防任意字段注入）
           (body?.reasoning && ["low","medium","high"].includes(body.reasoning.effort))
-            ? { reasoning: { effort: body.reasoning.effort, exclude: body.reasoning.exclude === true } } : {})),
+            ? { reasoning: { effort: body.reasoning.effort, exclude: body.reasoning.exclude === true }, enable_thinking: false } : {})),
     });
     const ct = (res.headers.get("Content-Type") || "").toLowerCase();
     if (wantStream && res.ok && res.body && ct.includes("text/event-stream")) {

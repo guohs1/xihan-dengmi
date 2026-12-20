@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.6.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.6.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.6.0";
+var VER = "2.6.1";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -116,7 +116,7 @@ function signalHits(face, cat, extra) {
 }
 
 
-/* ================= 自学习内核（v2.6.0）：经验库 / 解析理解 / 策略迭代 =================
+/* ================= 自学习内核（v2.6.1）：经验库 / 解析理解 / 策略迭代 =================
    用户为谜题补一条解析，系统就要读懂它、把题与解析存进题库，并在之后的解题里调用。
    知识来源两条，走同一条学习管线：
      ① learn/corpus.json → build_learning.py → data/learning.json（全站经验库，构建期生成）
@@ -1114,7 +1114,7 @@ var user = "" + p.face + "\n" + (p.cat || "未给出") + "\n" +
 '"methods":["主法","辅法"],"steps":[{"segment":"分段","operation":"操作","detail":"原文片段→操作→部件","result":"中间结果"}],' +
 '"reassembly":"拼回谜底","validation":{"面底不犯":true,"双向覆盖":true,"唯一性":true,"别解支点":"…"},' +
 '"confidence":"高|中|中低|低|存疑","notes":"疑点（无则空）"}';
-callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 2000, streamRender("aiStream"))
+callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 3000, streamRender("aiStream"))
 .then(function (r) {
 var errs = validateRiddle({ face: p.face, answer: r.answer, category: p.cat})
   .concat(validateAnalysis(p.face, p.cat, r));
@@ -2075,15 +2075,16 @@ function llmCfg() {
 /* 模型输出 JSON 容错提取：剥思考标签/markdown围栏，平衡括号找对象，修尾逗号/单引号/中文引号 */
 function extractJSON(txt) {
   if (!txt) return null;
-  var t = String(txt).replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<thinking>[\s\S]*?<\/thinking>/gi, "");
-  var fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  var t = String(txt);
   var cands = [];
-  if (fence) cands.push(fence[1]);
-  cands.push(t);
+  var fenceRe = /```(?:json)?\s*([\s\S]*?)```/gi, fm;
+  while ((fm = fenceRe.exec(t))) cands.push(fm[1]);
+  /* think 内可能藏完整 JSON，不再整段丢弃，作为候选；正文在前优先 */
+  cands.push(t.replace(/<\/?think(?:ing)?>/gi, "\n"));
   for (var ci = 0; ci < cands.length; ci++) {
     var c = cands[ci], start = c.indexOf("{");
     while (start >= 0) {
-      var depth = 0, inStr = false, escCh = false, end = -1;
+      var depth = 0, inStr = false, escCh = false, end = -1, stack = [];
       for (var i = start; i < c.length; i++) {
         var ch = c[i];
         if (inStr) {
@@ -2091,19 +2092,49 @@ function extractJSON(txt) {
           else if (ch === "\\") escCh = true;
           else if (ch === '"') inStr = false;
         } else if (ch === '"') inStr = true;
-        else if (ch === "{") depth++;
-        else if (ch === "}") { depth--; if (depth === 0) { end = i; break; } }
+        else if (ch === "{" || ch === "[") { depth++; stack.push(ch); }
+        else if (ch === "}" || ch === "]") { depth--; stack.pop(); if (depth === 0) { end = i; break; } }
+      }
+      var raw = end >= 0 ? c.slice(start, end + 1) : c.slice(start);
+      var repaired = raw;
+      if (end < 0) { /* 截断修复：补未闭合字符串与括号 */
+        if (inStr) repaired += '"';
+        repaired = repaired.replace(/,\s*$/, "");
+        for (var si = stack.length - 1; si >= 0; si--) repaired += stack[si] === "{" ? "}" : "]";
+      }
+      var tries = [raw, repaired,
+        repaired.replace(/,\s*([}\]])/g, "$1"),
+        repaired.replace(/,\s*([}\]])/g, "$1").replace(/[\u201c\u201d]/g, '"').replace(/'/g, '"')];
+      for (var ti = 0; ti < tries.length; ti++) {
+        try { var v = JSON.parse(tries[ti]); if (v && typeof v === "object" && (v.answer || v.face)) return v; } catch (e) {}
       }
       if (end < 0) break;
-      var raw = c.slice(start, end + 1);
-      var tries = [raw,
-        raw.replace(/,\s*([}\]])/g, "$1"),
-        raw.replace(/,\s*([}\]])/g, "$1").replace(/[\u201c\u201d]/g, '"').replace(/'/g, '"')];
-      for (var ti = 0; ti < tries.length; ti++) {
-        try { var v = JSON.parse(tries[ti]); if (v && typeof v === "object") return v; } catch (e) {}
-      }
       start = c.indexOf("{", start + 1);
     }
+  }
+  return null;
+}
+/* 降级打捞：非 JSON 英文推理/截断文本里救回候选谜底，标存疑展示而非整题失败 */
+function salvageAnswer(txt) {
+  var t = String(txt || "");
+  if (!t.trim()) return null;
+  var pats = [
+    /"answer"\s*:\s*"([^"]{1,12})"/,
+    /'answer'\s*:\s*'([^']{1,12})'/,
+    /谜底\s*(?:是|为)?\s*[:：]?\s*[「『“"]([^」』”"\s，。；]{1,12})[」』”"]/,
+    /谜底\s*(?:是|为)\s*([一-鿿]{1,8})(?=[，。；\s]|$)/,
+    /(?:final answer|the answer is|answer)\s*[:：]?\s*[「『“"']?([一-鿿]{1,8})[」』”"']?/i,
+    /\\boxed\{([一-鿿]{1,8})\}/,
+    /(?:候选|暂猜|猜测)\s*[:：]?\s*[「『“"]([^」』”"\s，。；]{1,12})[」』”"]/
+  ];
+  for (var i = 0; i < pats.length; i++) {
+    var m = t.match(pats[i]);
+    if (m && m[1] && !/谜底|暂猜|或/.test(m[1]))
+      return { answer: m[1].trim(), confidence: "存疑", riddleType: "未给出", grid: null,
+        methods: [], steps: [], reassembly: "未给出",
+        explain: "模型未按 JSON 输出，以下为从模型原文打捞的候选谜底，未经结构化解析。",
+        notes: "解析降级：候选谜底打捞自模型原文，扣合未经核验。原文摘要：" + t.replace(/\s+/g, " ").trim().slice(0, 300),
+        _salvaged: true };
   }
   return null;
 }
@@ -2112,10 +2143,16 @@ function callLLMJSON(cfg, messages, maxTokens, onDelta) {
   return callLLM(cfg, messages, maxTokens, onDelta).then(function (txt) {
     var r = extractJSON(txt);
     if (r) return r;
-    var retry = messages.concat([{ role: "user", content: "上次输出无法解析为JSON。请重新回答：禁止思考过程、禁止解释文字、禁止markdown代码块，只输出一个JSON对象本身。" }]);
-    return callLLM(cfg, retry, maxTokens, onDelta).then(function (txt2) {
+    var noThink = /qwen/i.test(cfg.model || "") ? "\n/no_think" : "";
+    var retry = messages.concat([{ role: "user", content:
+      "上次输出无法解析为JSON。立即重新回答，严格遵守：禁止思考过程、禁止英文推理、禁止解释文字、禁止markdown代码块。" +
+      "你的全部输出必须以 { 开头、以 } 结尾，只输出一个JSON对象本身，第一个字段必须是 \"answer\"。" + noThink }]);
+    /* 重试给足额度：推理模型思考占 token，2000 常被耗尽写不到 JSON */
+    return callLLM(cfg, retry, Math.min(4000, Math.max(maxTokens || 2000, 3000)), onDelta).then(function (txt2) {
       var r2 = extractJSON(txt2);
       if (r2) return r2;
+      var salv = salvageAnswer(txt2) || salvageAnswer(txt);
+      if (salv) return salv;
       var raw = String(txt2 || txt || "").replace(/\s+/g, " ").trim().slice(0, 300);
       throw new Error("模型未按 JSON 输出（已自动重试一次）。模型原文摘要：" + (raw || "（空）"));
     });
@@ -2303,7 +2340,7 @@ function llmReasoning(o) { return o ? llmText(o.reasoning_content || o.reasoning
 function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   /* OpenRouter 推理模型思考占额度：抑制思考强度且不回传思考，防 max_tokens 被思考耗尽写不到 JSON。
      只对 OpenRouter 发送；其他渠道不认识该参数，上游报错时自动去掉重试（见下方 catch）。 */
-  var useReasoning = cfg.provider === "openrouter" || /openrouter\.ai/i.test(cfg.baseUrl || "");
+  var useReasoning = !_paramBadReasoning[cfg.baseUrl + "|" + cfg.model] && (cfg.provider === "openrouter" || /openrouter\.ai/i.test(cfg.baseUrl || "") || /qwen|glm|deepseek-r1|reason|think/i.test(cfg.model || ""));
   function attempt(stream, withReasoning) {
     var url, payload;
     if (cfg.mode === "proxy") {
@@ -2315,7 +2352,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
       payload = { model: cfg.model, messages: messages, temperature: 0.8,
                   max_tokens: maxTokens || 600, stream: !!stream };
     }
-    if (withReasoning) payload.reasoning = { effort: "low", exclude: true };
+    if (withReasoning) { payload.reasoning = { effort: "low", exclude: true }; payload.enable_thinking = false; }
     var ctrl = ("AbortController" in window) ? new AbortController() : null;
     var idleMs = stream ? 90000 : 150000, timer = null;
     function arm(stop) {
@@ -2415,8 +2452,10 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   function tryAttempt(stream) {
     return attempt(stream, useReasoning).catch(function (err) {
       /* 上游不认识 reasoning 参数：去掉后重试一次 */
-      if (useReasoning && !got && /reasoning|unknown.*(parameter|field)|unrecognized/i.test(String((err && err.message) || err)))
+      if (useReasoning && !got && /reasoning|enable_thinking|unknown.*(parameter|field)|unrecognized|unsupported|invalid/i.test(String((err && err.message) || err))) {
+        _paramBadReasoning[cfg.baseUrl + "|" + cfg.model] = 1; /* 记住不兼容，下次不再发送 */
         return attempt(stream, false);
+      }
       throw err;
     });
   }
@@ -2430,11 +2469,11 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   });
 }
 
-/* ===== 统一模型调用层 v2.6.0（借鉴 WeduBoard MODEL-CALLS）=====
+/* ===== 统一模型调用层 v2.6.1（借鉴 WeduBoard MODEL-CALLS）=====
    串行队列+最小间隔防批量限流；429/5xx/超时指数退避重试并遵守 Retry-After；
    429 时自动切换到其他已存配置（failover）；参数不兼容自动去掉并记住；
    finish_reason=length 时翻倍 max_tokens 重试；空正文重试一次。 */
-var _llmQueue = Promise.resolve(), _llmLastAt = 0, _paramBad = {};
+var _llmQueue = Promise.resolve(), _llmLastAt = 0, _paramBad = {}, _paramBadReasoning = {};
 function _sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
 function _isRetryable(e){var m=String((e&&e.message)||e);return (e&&[408,425,429,499,500,502,503,504].indexOf(e.status)>=0)||/429|502|503|504|超时|timed?\s*out|rate limit|限流|Failed to fetch|NetworkError/i.test(m);}
 function _is429(e){return (e&&e.status===429)||/429|rate limit|限流/i.test(String((e&&e.message)||e));}
@@ -2567,7 +2606,7 @@ function viewAI(qs) {
       (u.io ? "操作：" + u.io.operation + "；线索词：" + u.io.cueWords.join("/") + "；校验：" + u.io.validation + "。" : "") +
       "难度：" + diff + "/5。谜目：" + cat + "。" +
       '输出 JSON：{"face":"谜面","category":"谜目","answer":"谜底","explain":"扣合说明（逐字扣合）"}';
-    callLLMJSON(cfg, [{ role: "system", content: sys }, { role: "user", content: user }], 2000, streamRender("genStream"))
+    callLLMJSON(cfg, [{ role: "system", content: sys }, { role: "user", content: user }], 3000, streamRender("genStream"))
       .then(function (r) {
         r.methods = [mId]; r.difficulty = diff;
         var errs = validateRiddle(r);
