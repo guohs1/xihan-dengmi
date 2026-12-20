@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.6.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.6.2 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.6.1";
+var VER = "2.6.2";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -116,7 +116,7 @@ function signalHits(face, cat, extra) {
 }
 
 
-/* ================= 自学习内核（v2.6.1）：经验库 / 解析理解 / 策略迭代 =================
+/* ================= 自学习内核（v2.6.2）：经验库 / 解析理解 / 策略迭代 =================
    用户为谜题补一条解析，系统就要读懂它、把题与解析存进题库，并在之后的解题里调用。
    知识来源两条，走同一条学习管线：
      ① learn/corpus.json → build_learning.py → data/learning.json（全站经验库，构建期生成）
@@ -1110,11 +1110,13 @@ var user = "" + p.face + "\n" + (p.cat || "未给出") + "\n" +
 "\n\n从经验库学到的线索规律：\n" + (ruleCtx || "无") +
 "\n\n对应表与迁移信号：\n" + (corrCtx || "无命中") +
 "\n\n汉字库离线校验：\n" + (hzCtx || "无") +
-'\n\n输出 JSON：{"answer":"谜底或暂猜","riddleType":"谜类","grid":null,' +
-'"methods":["主法","辅法"],"steps":[{"segment":"分段","operation":"操作","detail":"原文片段→操作→部件","result":"中间结果"}],' +
-'"reassembly":"拼回谜底","validation":{"面底不犯":true,"双向覆盖":true,"唯一性":true,"别解支点":"…"},' +
-'"confidence":"高|中|中低|低|存疑","notes":"疑点（无则空）"}';
-callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 3000, streamRender("aiStream"))
+'\n\n输出 JSON（字段顺序不可改，先逐段扣合再给谜底；steps 与 reassembly 必填，禁止只给 answer）：' +
+'{"steps":[{"segment":"谜面原文片段","operation":"操作（如取首/去尾/合/借代）","detail":"原文片段→操作→所得部件","result":"中间结果"}],' +
+'"reassembly":"各部件如何拼回谜底（重组验证）","answer":"谜底或暂猜","riddleType":"谜类","grid":null,' +
+'"methods":["主法","辅法"],"validation":{"面底不犯":true,"双向覆盖":true,"唯一性":true,"别解支点":"…"},' +
+'"confidence":"高|中|中低|低|存疑","notes":"疑点（无则空）"}。' +
+'steps 须逐段覆盖谜面每个分段（衬字须在 detail 注明），每条 detail 写清「原文片段→操作→部件」；无 steps 或无 reassembly 视为不合格输出。';
+callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 3000, streamRender("aiStream"), { requireSteps: true, face: p.face, cat: p.cat })
 .then(function (r) {
 var errs = validateRiddle({ face: p.face, answer: r.answer, category: p.cat})
   .concat(validateAnalysis(p.face, p.cat, r));
@@ -1124,7 +1126,16 @@ var methods = r.methods || r.methodChain || [];
 var steps = Array.isArray(r.steps) ? r.steps : [];
 var val = r.validation || {};
 out.innerHTML =
-'<div class="riddlebox"><div class="cat">AI 作答 · 置信度 ' + esc(conf) +
+'<div class="riddlebox">' +
+(!steps.length || !r.reassembly || r.reassembly === "未给出"
+  ? '<div class="notice" style="border-color:var(--bad)"><b>⚠ 解析不完整：</b>本次' +
+    (!steps.length ? "无逐段扣合 steps" : "有 steps") +
+    (!r.reassembly || r.reassembly === "未给出" ? "、无重组验证" : "") +
+    "，自动校验存疑（u44）。谜底仅为候选，未经逐段扣合核验，不可当确解收藏/学习" +
+    (r._stepsSupplementTried ? "（已自动追问补解析一次仍未补齐）" : "") + "。</div>"
+  : (r._salvaged || r._stepsSupplemented
+    ? '<div class="notice">解析经' + (r._stepsSupplemented ? "自动追问补齐" : "原文打捞组装") + "，请核对扣合是否成立。</div>" : "")) +
+'<div class="cat">AI 作答 · 置信度 ' + esc(conf) +
 (errs.length? ' · <span style="color:var(--bad)">自动校验存疑：' + esc(errs.join("；")) + "</span>": " · 自动校验通过") +
 (ctx.strategy? ' · 经验策略 ' + esc(ctx.strategy): "") +
 '</div><div class="face">谜底：' + esc(r.answer || "（空）") + "</div>" +
@@ -2114,7 +2125,64 @@ function extractJSON(txt) {
   }
   return null;
 }
-/* 降级打捞：非 JSON 英文推理/截断文本里救回候选谜底，标存疑展示而非整题失败 */
+/* steps 归一：兼容别名字段/字符串解析，过滤空步 */
+function normSteps(r) {
+  if (!r || typeof r !== "object") return [];
+  var raw = r.steps || r.analysisSteps || r["步骤"] || r["扣合步骤"] || r["逐段扣合"];
+  var steps = [];
+  if (Array.isArray(raw)) steps = raw.map(function (st) {
+    if (typeof st === "string") return { segment: "", operation: "", detail: st, result: "" };
+    st = st || {};
+    return { segment: st.segment || st["分段"] || st["原文片段"] || "",
+      operation: st.operation || st["操作"] || "",
+      detail: st.detail || st["说明"] || st["扣合"] || "",
+      result: st.result || st["结果"] || st["部件"] || "" };
+  });
+  else if (typeof raw === "string" && raw.trim()) steps = extractSteps(raw);
+  steps = steps.filter(function (st) {
+    return (st.segment || st.operation || st.detail || st.result);
+  });
+  if (!steps.length && r.explain && !/未按 JSON|打捞的候选/.test(r.explain)) {
+    steps = extractSteps(r.explain).filter(function (st) { return st.operation || /→/.test(st.detail); });
+  }
+  return steps.slice(0, 10);
+}
+function normReassembly(r) {
+  if (!r || typeof r !== "object") return "";
+  var v = r.reassembly || r["重组验证"] || r["重组"] || r["拼回谜底"] || "";
+  return (typeof v === "string" && v.trim() && v.trim() !== "未给出") ? v.trim() : "";
+}
+/* 从非 JSON 原文打捞解析片段组装 steps：截断 JSON 字段 / 箭头链 / 解析句 */
+function salvageSteps(txt) {
+  var t = String(txt || "");
+  var steps = [], m;
+  var fieldRe = /"(?:segment|分段|原文片段)"\s*:\s*"([^"]{1,40})"(?:\s*,\s*"(?:operation|操作)"\s*:\s*"([^"]{0,40})")?(?:\s*,\s*"(?:detail|说明|扣合)"\s*:\s*"([^"]{0,120})")?(?:\s*,\s*"(?:result|结果|部件)"\s*:\s*"([^"]{0,40})")?/g;
+  while ((m = fieldRe.exec(t)) && steps.length < 10)
+    steps.push({ segment: m[1] || "", operation: m[2] || "", detail: m[3] || "", result: m[4] || "" });
+  if (steps.length) return steps;
+  t.split(/[\n；;]+/).forEach(function (ln) {
+    if (steps.length >= 10) return;
+    var line = ln.trim().replace(/^[-*①②③④⑤⑥⑦⑧⑨\d.、\s]+/, "");
+    if (line.indexOf("→") >= 0 && line.length <= 160) {
+      var parts = line.split("→").map(function (x) { return x.trim(); }).filter(Boolean);
+      if (parts.length >= 2)
+        steps.push({ segment: parts[0].replace(/^[「『“"']|[」』”"']$/g, ""),
+          operation: parts.length > 2 ? parts[1] : "",
+          detail: line, result: parts[parts.length - 1] });
+    }
+  });
+  if (steps.length) return steps;
+  var em = t.match(/(?:解析|扣合|explain)\s*[:：]\s*"?([\s\S]{4,400}?)(?:"\s*[,}]|谜底|answer|$)/i);
+  if (em) return extractSteps(em[1]).filter(function (st) { return st.operation; });
+  return [];
+}
+function salvageReassembly(txt) {
+  var t = String(txt || ""), m;
+  if ((m = t.match(/"(?:reassembly|重组验证|重组)"\s*:\s*"([^"]{2,160})"/))) return m[1];
+  if ((m = t.match(/(?:重组验证|重组|拼回谜底)\s*[:：]\s*([^\n；;]{2,160})/))) return m[1].trim();
+  return "";
+}
+/* 降级打捞：非 JSON 英文推理/截断文本里救回候选谜底+解析片段，标存疑展示而非整题失败 */
 function salvageAnswer(txt) {
   var t = String(txt || "");
   if (!t.trim()) return null;
@@ -2129,30 +2197,77 @@ function salvageAnswer(txt) {
   ];
   for (var i = 0; i < pats.length; i++) {
     var m = t.match(pats[i]);
-    if (m && m[1] && !/谜底|暂猜|或/.test(m[1]))
+    if (m && m[1] && !/谜底|暂猜|或/.test(m[1])) {
+      var steps = salvageSteps(t), reasm = salvageReassembly(t);
       return { answer: m[1].trim(), confidence: "存疑", riddleType: "未给出", grid: null,
-        methods: [], steps: [], reassembly: "未给出",
-        explain: "模型未按 JSON 输出，以下为从模型原文打捞的候选谜底，未经结构化解析。",
-        notes: "解析降级：候选谜底打捞自模型原文，扣合未经核验。原文摘要：" + t.replace(/\s+/g, " ").trim().slice(0, 300),
+        methods: [], steps: steps, reassembly: reasm || "未给出",
+        explain: steps.length
+          ? steps.map(function (st) { return st.detail || (st.segment + "→" + st.operation + "→" + st.result); }).join("；")
+          : "模型未按 JSON 输出，以下为从模型原文打捞的候选谜底，未经结构化解析。",
+        notes: "解析降级：候选谜底" + (steps.length ? "与解析片段" : "") +
+          "打捞自模型原文，扣合未经核验。原文摘要：" + t.replace(/\s+/g, " ").trim().slice(0, 300),
         _salvaged: true };
+    }
   }
   return null;
 }
-/* 调模型并解析JSON：解析失败自动重试一次（强调只输出JSON），仍失败带原文摘要抛错 */
-function callLLMJSON(cfg, messages, maxTokens, onDelta) {
+/* 结果完整性：steps 非空且有重组验证才算解析完整 */
+function solveComplete(r) {
+  return !!(r && normSteps(r).length && normReassembly(r));
+}
+function normalizeSolve(r) {
+  if (!r || typeof r !== "object") return r;
+  r.steps = normSteps(r);
+  var reasm = normReassembly(r);
+  if (reasm) r.reassembly = reasm;
+  return r;
+}
+/* 调模型并解析JSON：解析失败自动重试一次；requireSteps 时 steps/重组缺失自动追问补解析一次（不改谜底） */
+function callLLMJSON(cfg, messages, maxTokens, onDelta, opts) {
+  opts = opts || {};
+  function supplement(r) {
+    r = normalizeSolve(r);
+    if (!opts.requireSteps || !r || !r.answer || solveComplete(r)) return Promise.resolve(r);
+    var noThink = /qwen/i.test(cfg.model || "") ? "\n/no_think" : "";
+    var ask = messages.concat([{ role: "user", content:
+      "谜底已定为「" + r.answer + "」，不得更改谜底。上一条输出缺逐段扣合 steps 或重组验证，现在只补解析。" +
+      "禁止思考过程/英文推理/markdown，只输出一个JSON对象，字段顺序：steps 在前、reassembly 其次、answer 最后。" +
+      "steps 须逐段覆盖谜面「" + (opts.face || "") + "」每个分段（谜目「" + (opts.cat || "未给出") + "」），" +
+      "每条 detail 写清「原文片段→操作→所得部件」；reassembly 写清各部件如何拼回「" + r.answer + "」。" +
+      "若扣合推不通，steps 仍须逐段写明尝试与疑点，notes 标注存疑，禁止硬编。" +
+      '\n输出 JSON：{"steps":[{"segment":"谜面原文片段","operation":"操作","detail":"原文片段→操作→所得部件","result":"中间结果"}],' +
+      '"reassembly":"拼回谜底","methods":["主法","辅法"],' +
+      '"validation":{"面底不犯":true,"双向覆盖":true,"唯一性":true,"别解支点":"…"},' +
+      '"answer":"' + r.answer + '","confidence":"存疑","notes":"疑点（无则空）"}' + noThink }]);
+    return callLLM(cfg, ask, Math.min(4000, Math.max(maxTokens || 2000, 3000)), onDelta)
+      .then(function (txt3) {
+        var r3 = normalizeSolve(extractJSON(txt3) || salvageAnswer(txt3) || {});
+        var steps = normSteps(r3);
+        if (!r.steps.length && steps.length) r.steps = steps;
+        if (!normReassembly(r) && normReassembly(r3)) r.reassembly = normReassembly(r3);
+        if ((!r.methods || !r.methods.length) && r3.methods && r3.methods.length) r.methods = r3.methods;
+        if (!r.validation && r3.validation) r.validation = r3.validation;
+        if (r3.notes && !r.notes) r.notes = r3.notes;
+        r._stepsSupplementTried = true;
+        r._stepsSupplemented = solveComplete(r);
+        return r;
+      })
+      .catch(function () { r._stepsSupplementTried = true; return r; });
+  }
   return callLLM(cfg, messages, maxTokens, onDelta).then(function (txt) {
     var r = extractJSON(txt);
-    if (r) return r;
+    if (r) return supplement(r);
     var noThink = /qwen/i.test(cfg.model || "") ? "\n/no_think" : "";
     var retry = messages.concat([{ role: "user", content:
       "上次输出无法解析为JSON。立即重新回答，严格遵守：禁止思考过程、禁止英文推理、禁止解释文字、禁止markdown代码块。" +
-      "你的全部输出必须以 { 开头、以 } 结尾，只输出一个JSON对象本身，第一个字段必须是 \"answer\"。" + noThink }]);
+      "你的全部输出必须以 { 开头、以 } 结尾，只输出一个JSON对象本身，包含题目要求的全部字段" +
+      (opts.requireSteps ? "，steps 数组与 reassembly 必填且排在 answer 之前，禁止只给 answer" : "") + "。" + noThink }]);
     /* 重试给足额度：推理模型思考占 token，2000 常被耗尽写不到 JSON */
     return callLLM(cfg, retry, Math.min(4000, Math.max(maxTokens || 2000, 3000)), onDelta).then(function (txt2) {
       var r2 = extractJSON(txt2);
-      if (r2) return r2;
+      if (r2) return supplement(r2);
       var salv = salvageAnswer(txt2) || salvageAnswer(txt);
-      if (salv) return salv;
+      if (salv) return supplement(salv);
       var raw = String(txt2 || txt || "").replace(/\s+/g, " ").trim().slice(0, 300);
       throw new Error("模型未按 JSON 输出（已自动重试一次）。模型原文摘要：" + (raw || "（空）"));
     });
@@ -2469,7 +2584,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   });
 }
 
-/* ===== 统一模型调用层 v2.6.1（借鉴 WeduBoard MODEL-CALLS）=====
+/* ===== 统一模型调用层 v2.6.2（借鉴 WeduBoard MODEL-CALLS）=====
    串行队列+最小间隔防批量限流；429/5xx/超时指数退避重试并遵守 Retry-After；
    429 时自动切换到其他已存配置（failover）；参数不兼容自动去掉并记住；
    finish_reason=length 时翻倍 max_tokens 重试；空正文重试一次。 */
