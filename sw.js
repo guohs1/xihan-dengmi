@@ -1,8 +1,8 @@
-/* 溪寒灯谜 Service Worker v2.7.3 — 缓存版本与资源 ?v= 一起升；大题库分片 data/*.json 运行时缓存（首屏不预缓存） */
-var CACHE = "dengmi-v2.7.3";
+/* 溪寒灯谜 Service Worker v2.8.1 — 缓存版本与资源 ?v= 一起升；大题库分片 data/*.json 运行时缓存（首屏不预缓存） */
+var CACHE = "dengmi-v2.8.1";
 var ASSETS = [
-  "./", "./index.html", "./style.css?v=2.7.3", "./app.js?v=2.7.3",
-  "./data.js?v=2.7.3", "./manifest.webmanifest", "./assets/icon.svg"
+  "./", "./index.html", "./style.css?v=2.8.1", "./app.js?v=2.8.1",
+  "./data.js?v=2.8.1", "./manifest.webmanifest", "./assets/icon.svg"
 ];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ASSETS); })

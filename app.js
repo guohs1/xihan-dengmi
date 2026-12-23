@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.7.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.8.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.7.3";
+var VER = "2.8.1";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -128,7 +128,8 @@ var LEARN_KEY = "dengmi_learn";
 var LEARN_STATE = null;      // 学习模型（惰性构建）
 var _learnCorpus = null;     // data/learning.json 的 items
 var _learnLoading = null;
-var LEARN_FLASH = "";        // 页面操作后的提示（重渲染后仍显示）
+var LEARN_FLASH = "";
+var LEARN_EDIT = -1; // 正在编辑的我的题库下标（-1=新增）        // 页面操作后的提示（重渲染后仍显示）
 
 /* 解析用词 → 方法（看懂「解析」的核心词表：只描述扣合动作，不猜答案） */
 var LEARN_OPS = [
@@ -238,37 +239,96 @@ function inferMethods(face, explain, cat, explicit) {
   }
   return { ids: ids.slice(0, 5), how: how };
 }
-/* 读懂一段「谜面 / 谜目 / 谜底 / 解析」的自由文本（页面粘贴用） */
+/* 清理 Markdown 标记（AI 结果常带 **加粗**、- 列表、# 标题） */
+function cleanMd(t) {
+  return String(t || "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1").replace(/__([^_]+)__/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*/g, "");
+}
+function cleanMdLine(ln) {
+  return cleanMd(ln).replace(/^\s{0,3}#{1,6}\s*/, "").replace(/^\s*>\s?/, "")
+    .replace(/^\s*[-*•·]\s+/, "").trim();
+}
+/* 谜法别名 → 站内方法名（AI 说法与 40 法命名不完全一致时归一） */
+var METHOD_ALIAS = { "离合": "积木法", "离合谜": "积木法", "方位取字": "方位法",
+  "减损": "减字法", "减损法": "减字法", "增损法": "加减法", "会意": "正面会意法",
+  "会意法": "正面会意法", "拆字": "积木法", "拼字": "积木法" };
+function methodsFromText(t) {
+  var out = [];
+  String(t || "").split(/[、，,＋+／/（）()\s]+/).forEach(function (w) {
+    w = w.replace(/谜$/, "").trim();
+    if (!w) return;
+    var name = METHOD_ALIAS[w] || METHOD_ALIAS[w + "法"] || (methodIdOf(w) ? w : "");
+    if (name && out.indexOf(name) < 0) out.push(name);
+  });
+  return out;
+}
+/* 读懂一段自由文本（页面粘贴用）：支持「谜面/谜目/谜底/解析」标注，
+   也支持 AI 解谜结果格式（谜底/谜法 + 分段解析，无谜面时不乱填、给出推测供确认） */
 function parseEntry(text) {
-  var out = { face: "", cat: "", answer: "", explain: "", source: "" };
+  var out = { face: "", cat: "", answer: "", explain: "", source: "", methods: [], faceGuess: "" };
   var t = String(text || "").trim();
   if (!t) return out;
-  var rest = [];
-  t.split(/\n+/).forEach(function (ln) {
-    var m;
-    if (!out.face && (m = ln.match(/^\s*(谜面|题目|面)\s*[：:]\s*(.+)$/))) { out.face = m[2].trim(); return; }
-    if (!out.cat && (m = ln.match(/^\s*(谜目|类别|目标)\s*[：:]\s*(.+)$/))) { out.cat = m[2].trim(); return; }
-    if (!out.answer && (m = ln.match(/^\s*(谜底|答案|底)\s*[：:]\s*(.+)$/))) { out.answer = m[2].trim(); return; }
-    if (!out.explain && (m = ln.match(/^\s*(解析|说明|扣合|解释)\s*[：:]\s*(.+)$/))) { out.explain = m[2].trim(); return; }
-    if (!out.source && (m = ln.match(/^\s*(来源|出处)\s*[：:]\s*(.+)$/))) { out.source = m[2].trim(); return; }
+  var rest = [], expLines = [], methodText = "", explainMode = false, segGuess = [];
+  t.split(/\n+/).forEach(function (rawLn) {
+    var bullet = /^\s*[-*•·]\s+/.test(rawLn);
+    var ln = cleanMdLine(rawLn), m;
+    if (!ln) return;
+    if ((m = ln.match(/^(谜面|题目|面)\s*[：:]\s*(.+)$/))) { out.face = m[2].trim(); explainMode = false; return; }
+    if ((m = ln.match(/^(谜目|类别|目标)\s*[：:]\s*(.+)$/))) { out.cat = m[2].trim(); return; }
+    if ((m = ln.match(/^(谜底|答案|底)\s*[：:]\s*(.+)$/))) {
+      var a = m[2].trim(), paren = a.match(/[（(]([^）)]*)[）)]/);
+      out.answer = a.replace(/[（(][^）)]*[）)]/g, "").split(/[\s，。；;,]/)[0]
+        .replace(/^[「『“"《]+|[」』”"》]+$/g, "").trim();
+      /* 谜底后注（13画）是谜目信息，不是谜底的一部分 */
+      if (paren && /\d+\s*[笔画]/.test(paren[1]) && !out.cat)
+        out.cat = (out.answer.length === 1 ? "打一字（" : "") + paren[1].trim() +
+          (out.answer.length === 1 ? "）" : "");
+      explainMode = true; return;
+    }
+    if ((m = ln.match(/^(谜法|方法|解法|谜格|提示)\s*[：:]\s*(.+)$/))) {
+      methodText = m[2].trim();
+      out.methods = methodsFromText(methodText);
+      expLines.push("谜法：" + methodText);
+      explainMode = true; return;
+    }
+    if ((m = ln.match(/^(解析|说明|扣合|解释|逐字解析|组合过程)\s*[：:]?\s*(.*)$/)) && (m[2] || /[：:]/.test(ln))) {
+      if (m[2]) expLines.push(m[2].trim());
+      explainMode = true; return;
+    }
+    if ((m = ln.match(/^(来源|出处)\s*[：:]\s*(.+)$/))) { out.source = m[2].trim(); return; }
+    if (explainMode) {
+      expLines.push(ln);
+      /* AI 解析的条目小标题多是谜面分段（如「婚检之前：…」），拼起来作谜面推测 */
+      var seg = bullet && ln.match(/^([^：:，。；;]{2,8})[：:]/);
+      if (seg && segGuess.join("").length < 20) segGuess.push(seg[1].trim());
+      return;
+    }
     rest.push(ln);
   });
-  var flat = t.replace(/\n+/g, " ");
+  var flat = cleanMd(t).replace(/\n+/g, " ");
   if (!out.answer) {
-    var a = flat.match(/(?:谜底|答案)\s*[：:]\s*([^\s，。；;,]+)/);
-    if (a) out.answer = a[1];
+    var a2 = flat.match(/(?:谜底|答案)\s*[：:]\s*([^\s，。；;,（(]+)/);
+    if (a2) out.answer = a2[1];
   }
-  if (!out.explain) {
+  if (!expLines.length) {
     var e = flat.match(/(?:解析|说明|扣合|解释)\s*[：:]\s*([\s\S]+)$/);
-    if (e) out.explain = e[1].trim();
+    if (e) expLines.push(e[1].trim());
   }
-  if (!out.face) {
-    out.face = (rest[0] || flat).replace(/(?:谜底|答案|解析|说明|扣合|解释)\s*[：:][\s\S]*$/, "");
+  out.explain = expLines.join("\n").trim();
+  if (!out.face && rest.length) {
+    /* 无标注时首行才可能是谜面；但已识别出谜底/谜法/解析时，剩余行多半是解析，不乱填 */
+    if (!out.answer && !methodText && !out.explain) out.face = rest[0];
+    else if (rest.length === 1 && rest[0].length <= 30 && !/[：:]/.test(rest[0])) out.face = rest[0];
+    else if (!out.explain) out.explain = rest.join("\n");
   }
+  if (!out.face && segGuess.length >= 2) out.faceGuess = segGuess.join("");
   var q = parseQuery(out.face, out.cat);
-  out.face = q.face.replace(/^[「『“"《]+|[」』”"》]+$/g, "").replace(/[，,。；;]$/, "").trim();
+  out.face = cleanMd(q.face).replace(/^[「『“"《]+|[」』”"》]+$/g, "").replace(/[，,。；;]$/, "").trim();
   if (!out.cat) out.cat = q.cat;
-  out.answer = out.answer.replace(/^[「『“"《]+|[」』”"》]+$/g, "").trim();
+  out.answer = cleanMd(out.answer).replace(/^[「『“"《]+|[」』”"》]+$/g, "").trim();
+  out.cat = cleanMd(out.cat).trim();
   return out;
 }
 /* 读懂解析：拆出「谜面分段 → 操作 → 所得」步骤（解析文本的表述并不统一，尽力而为） */
@@ -442,9 +502,9 @@ function learnAdd(rawList, origin, overwrite) {
   });
   (rawList || []).forEach(function (raw) {
     if (!raw) return;
-    var face = String(raw.face || "").replace(/^[「『“"《]+|[」』”"》]+$/g, "").trim();
-    var cat = String(raw.cat || "").trim();
-    var answer = String(raw.answer || "").trim();
+    var face = cleanMd(raw.face || "").replace(/^[「『“"《]+|[」』”"》]+$/g, "").trim();
+    var cat = cleanMd(raw.cat || "").trim();
+    var answer = cleanMd(raw.answer || "").trim();
     if (!norm(face) || !norm(answer)) { skipped.push("「" + (face || "?") + "」缺谜面或谜底"); return; }
     var key = norm(face) + "|" + norm(cat);
     var dupLocal = localByKey[key];
@@ -463,7 +523,7 @@ function learnAdd(rawList, origin, overwrite) {
     var item = {
       id: "u" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36),
       face: face, cat: cat, answer: answer,
-      explain: String(raw.explain || raw.explanation || "").trim(),
+      explain: cleanMd(raw.explain || raw.explanation || "").trim(),
       methods: inf.ids,
       methodHow: inf.how,
       methodNames: inf.ids.map(methodName),
@@ -484,6 +544,19 @@ function learnAdd(rawList, origin, overwrite) {
   });
   if (added.length) { st.updated = new Date().toISOString(); learnSaveLocal(st); }
   return { added: added, skipped: skipped, model: learnModel() };
+}
+/* 编辑我的题库已有条目（修坏记录用）：保留 id/日期/来源，重算方法 */
+function learnUpdate(index, draft) {
+  var st = learnLocal(), old = st.items[index];
+  if (!old) return null;
+  var inf = inferMethods(draft.face, draft.explain, draft.cat, draft.methods || []);
+  var item = { id: old.id, face: cleanMd(draft.face).trim(), cat: cleanMd(draft.cat || "").trim(),
+    answer: cleanMd(draft.answer).trim(), explain: cleanMd(draft.explain || "").trim(),
+    methods: inf.ids, methodHow: inf.how, methodNames: inf.ids.map(methodName),
+    source: draft.source || old.source || "我的题库", at: old.at || new Date().toISOString().slice(0, 10) };
+  st.items[index] = item;
+  st.updated = new Date().toISOString(); learnSaveLocal(st);
+  return item;
 }
 /* 解题记录：AI 作答与用户判定都留档，用于复盘与命中率 */
 function solveLogAdd(rec) {
@@ -894,7 +967,7 @@ app.innerHTML =
 "（字谜 2.7 万 + 歇后语 1.4 万 + 汉字库，分片按需加载）。把谜面粘进来，站内先用线索词、对应表与相似例谜检索“已学会的经验”，" +
 "并用汉字库离线校验笔画与部件；接入你自己的大模型后，可在此基础上智能作答。" +
 "你为谜题补的每条解析都会入库并沉淀成线索规律（<a href=\"#/learn\">经验库</a>），越用越会。" + "</p>" +
-'<form class="bigsearch" id="homeSearch">' +
+'<form class="bigsearch" id="homeSearch"><span class="strip" aria-hidden="true">元宵灯谜</span>' +
 '<div class="bigsearch-title">AI 解谜助手</div>' +
 solveFormHtml("hface", "hcat", loadDraft().face || "", loadDraft().cat || "", "hhint", loadDraft().hint || "") +
 '<div class="meta">示例：<a href="#/solve?q=' + encodeURIComponent("千里牵念情先往 15笔字") + '">千里牵念情先往（15笔字）</a> · ' +
@@ -971,7 +1044,7 @@ app.innerHTML = crumb([["AI 解谜助手"]]) + "<h1>AI 解谜助手</h1>" +
 "汉字库笔画与部件离线校验（大题库分片按需加载，首次检索稍等）；" +
 (cfg.key? "已接入模型，可在此基础上智能作答。":
 '尚未接入模型——先看站内检索结果，去 <a href="#/settings">模型设置</a> 填自己的 Key 可解锁完整作答。') + "</p>" +
-'<form class="bigsearch" id="solveForm">' +
+'<form class="bigsearch" id="solveForm"><span class="strip" aria-hidden="true">元宵灯谜</span>' +
 solveFormHtml("face", "cat", parsed.face, parsed.cat, "hint", initHint) + "</form>" +
 '<div id="solveOut"></div>' + savedHtml();
 bindSaved(app);
@@ -1130,9 +1203,9 @@ if (parsed.face) run();
 }
 function aiSolve(p, ctx, btn) {
 var cfg = llmCfg(), out = document.getElementById("aiSolveOut");
-btn.disabled = true;
-out.innerHTML = '<div class="notice">正在调用你的模型（' + esc(cfg.model) +
-"），流式输出边生成边显示；推理型模型思考阶段可能较久。</div>" +
+btn.disabled = true; var btnTxt = btn.textContent; btn.textContent = "🏮 点灯作答中…";
+out.innerHTML = '<div class="notice lantern-loading"><span class="flame">🏮</span><span>正在调用你的模型（' + esc(cfg.model) +
+"），流式输出边生成边显示；推理型模型思考阶段可能较久。</span></div>" +
 '<pre class="streambox" id="aiStream" hidden></pre>';
 var methodCtx = ctx.recs.slice(0, 3).map(function (r) {
 var u = unitById[r.id];
@@ -1302,7 +1375,7 @@ refreshSaved();
 out.innerHTML = '<div class="notice">作答失败：' + esc(err.message) + "。" + esc(llmErrHint(err, cfg)) +
 ' 站内检索结果仍可参考；可检查 <a href="#/settings">模型设置</a> 后重试。</div>';
 })
-.then(function () { btn.disabled = false;});
+.then(function () { btn.disabled = false; btn.textContent = btnTxt;});
 }
 function savedHtml() {
 var list = savedList();
@@ -1854,7 +1927,7 @@ function viewLearn() {
     '<div id="learnOut"></div>' +
     '<h3>或者：粘贴一段自由文本，自动识别</h3>' +
     '<div class="toolbar" style="align-items:start">' +
-    '<div class="field grow" style="flex-basis:100%"><label for="learnPaste">支持「谜面/谜目/谜底/解析」分行，或一行写完</label>' +
+    '<div class="field grow" style="flex-basis:100%"><label for="learnPaste">支持「谜面/谜目/谜底/解析」分行，也可直接粘贴 AI 解谜结果（谜底/谜法/分段解析）</label>' +
     '<textarea id="learnPaste" rows="3" placeholder="谜面：十字街头门口会&#10;谜目：二字手机APP&#10;谜底：千问&#10;解析：十字取十，街头取首笔撇，撇+十=千；门+口会合成问。"></textarea></div>' +
     '<div class="btnrow" style="margin:0"><button class="btn ghost" type="button" id="learnParseBtn">识别并入库</button></div></div>' +
 
@@ -1927,7 +2000,8 @@ function viewLearn() {
           '</td><td><span class="exp" hidden>' + esc(x.explain || "（无解析）") +
           '</span><button type="button" class="btn plain small reveal">看解析</button></td><td>' +
           esc(x.source || "") + '<div class="meta">' + esc(x.at || "") + "</div></td>" +
-          '<td><button type="button" class="btn plain small delMine" data-i="' + i + '">删除</button></td></tr>';
+          '<td><button type="button" class="btn plain small editMine" data-i="' + i + '">编辑</button> ' +
+          '<button type="button" class="btn plain small delMine" data-i="' + i + '">删除</button></td></tr>';
       }).join("") + "</table>";
   }
   function learnLogHtml(s) {
@@ -1967,6 +2041,13 @@ function viewLearn() {
     var v = validateLearnEntry(draft);
     var out = document.getElementById("learnOut");
     if (v.errors.length) { out.innerHTML = learnFlash("bad", "先修正：" + esc(v.errors.join("；"))); return; }
+    if (LEARN_EDIT >= 0) {
+      var upd = learnUpdate(LEARN_EDIT, draft); LEARN_EDIT = -1;
+      if (!upd) { out.innerHTML = learnFlash("bad", "要编辑的条目已不存在。"); return; }
+      report(draft, { added: [upd] }, "已更新原条目（不是新增）。" +
+        (v.warnings.length ? "提示：" + esc(v.warnings.join("；")) : ""));
+      return;
+    }
     var res = learnAdd([draft], "manual");
     if (!res.added.length) { out.innerHTML = learnFlash("bad", esc(res.skipped.join("；"))); return; }
     report(draft, res, v.warnings.length ? "提示：" + esc(v.warnings.join("；")) : "");
@@ -1977,8 +2058,17 @@ function viewLearn() {
     if (!raw) { out.innerHTML = learnFlash("bad", "先把谜题文本贴进来。"); return; }
     var draft = parseEntry(raw);
     if (!draft.face || !draft.answer) {
-      out.innerHTML = learnFlash("bad", "没识别出谜面或谜底：请写成「谜面：…／谜目：…／谜底：…／解析：…」。目前识别到：" +
-        esc(JSON.stringify(draft)));
+      /* AI 结果常只有谜底/谜法/解析、没写谜面：已识别的先填进上方表单，请用户补谜面确认，不乱填入库 */
+      document.getElementById("lfFace").value = draft.faceGuess || "";
+      document.getElementById("lfCat").value = draft.cat || "";
+      document.getElementById("lfAns").value = draft.answer || "";
+      document.getElementById("lfExp").value = draft.explain || "";
+      out.innerHTML = learnFlash("bad", (!draft.face
+        ? "识别到谜底「" + esc(draft.answer || "?") + "」和解析，但文本里<b>没写谜面</b>，已填进上方表单" +
+          (draft.faceGuess ? "，谜面按解析分段推测为「" + esc(draft.faceGuess) + "」，请核对" : "，请补填谜面") +
+          "后点「入库并学习」。"
+        : "没识别出谜底，已填进上方表单，请补全后点「入库并学习」。"));
+      document.getElementById("lfFace").focus();
       return;
     }
     var v = validateLearnEntry(draft);
@@ -2097,6 +2187,22 @@ function viewLearn() {
       var s = learnLocal(); s.items.splice(+b.getAttribute("data-i"), 1); learnSaveLocal(s);
       LEARN_FLASH = learnFlash("info", "已删除该条，策略已重算。");
       refresh();
+    };
+  });
+  app.querySelectorAll(".editMine").forEach(function (b) {
+    b.onclick = function () {
+      var s = learnLocal(), x = s.items[+b.getAttribute("data-i")];
+      if (!x) return;
+      LEARN_EDIT = +b.getAttribute("data-i");
+      document.getElementById("lfFace").value = x.face || "";
+      document.getElementById("lfCat").value = x.cat || "";
+      document.getElementById("lfAns").value = x.answer || "";
+      document.getElementById("lfExp").value = x.explain || "";
+      document.getElementById("lfSrc").value = x.source || "";
+      document.getElementById("learnOut").innerHTML = learnFlash("info",
+        "正在编辑「" + esc(x.face) + "」：改好上方表单后点「入库并学习」即更新原条目。");
+      document.getElementById("lfFace").focus();
+      window.scrollTo(0, 0);
     };
   });
   bindReveal(app);
@@ -2946,7 +3052,7 @@ window.addEventListener("hashchange", route);
 /* 自学习内核对外接口：页面内部使用，也便于脚本化导入经验包与自测 */
 window.DengmiLearn = {
   parseEntry: parseEntry, inferMethods: inferMethods, extractSteps: extractSteps,
-  validate: validateLearnEntry, add: learnAdd, model: learnModel, hint: learnHint,
+  validate: validateLearnEntry, add: learnAdd, update: learnUpdate, model: learnModel, hint: learnHint,
   build: buildLearnModel, replay: replayAccuracy, pack: learnPack,
   backup: learnBackup, previewBackup: learnBackupPreview, restore: learnRestore,
   local: learnLocal, save: learnSaveLocal,

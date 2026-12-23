@@ -132,3 +132,117 @@ code{background:var(--soft);border:1px solid var(--line);border-radius:4px;paddi
 .stat b{word-break:break-all}
 .riddlebox .feedback{margin-top:10px}
 .feedback .meta{display:block;margin-top:6px}
+
+/* ===== v2.8.0 元宵灯谜风：宣纸白底 / 灯笼红点缀 / 鎏金细线，克制雅致、无玻璃光晕 ===== */
+:root{
+  --ink:#26221c; --muted:#6f675a; --line:#e3d9c8; --bg:#fffdf7; --soft:#faf4e8;
+  --accent:#a83226; --accent-deep:#8c2a1f; --accent-soft:#fbeeea;
+  --gold:#b08a2e; --gold-soft:#e8d9ae; --paper:#fffaf0; --radius:10px;
+  --shadow:0 1px 2px rgba(90,60,20,.06),0 4px 14px rgba(90,60,20,.05);
+}
+body{background:var(--bg)}
+/* 顶栏：细金线 + 回纹感双线，悬挂小灯笼 */
+.topbar{background:var(--paper);border-bottom:1px solid var(--gold-soft);
+  box-shadow:0 3px 0 -2px var(--bg),0 4px 0 -2px var(--gold-soft);padding-top:6px}
+.brand{letter-spacing:.06em}
+.brand img{filter:drop-shadow(0 1px 1px rgba(140,42,31,.25))}
+.mainnav a{border-radius:999px;transition:background .18s,color .18s}
+.mainnav a:hover{background:var(--accent-soft);color:var(--accent-deep)}
+.mainnav a.on{background:var(--accent);color:#fff8ee;font-weight:600}
+.lanterns{display:flex;gap:14px;margin-left:6px;align-self:flex-start;pointer-events:none}
+.lantern{width:22px;height:34px;transform-origin:50% 0;animation:sway 5.5s ease-in-out infinite}
+.lantern.l2{animation-delay:-2.7s;width:17px;height:27px;opacity:.92}
+@keyframes sway{0%,100%{transform:rotate(2.6deg)}50%{transform:rotate(-2.6deg)}}
+@media (max-width:760px){.lanterns{display:none}}
+/* 标题：宋体 + 朱红小印 */
+h1{letter-spacing:.04em}
+h1::after{content:"灯谜";display:inline-block;vertical-align:super;margin-left:10px;
+  font-size:11px;letter-spacing:.3em;color:#fff8ee;background:var(--accent);
+  border-radius:3px;padding:2px 4px 2px 7px;font-family:"Songti SC","SimSun",serif}
+h2{border-bottom:1px solid var(--gold-soft);position:relative;padding-left:14px}
+h2::before{content:"";position:absolute;left:0;top:.32em;width:7px;height:7px;
+  background:var(--accent);transform:rotate(45deg)}
+/* 解谜卡 = 灯谜条：宣纸底、朱红双框、鎏金角饰、右侧竖排 */
+.bigsearch{position:relative;background:var(--paper);border:1px solid var(--accent);
+  outline:1px solid var(--gold-soft);outline-offset:4px;border-radius:4px;
+  box-shadow:var(--shadow);padding:20px 52px 18px 22px;margin:20px 4px}
+.bigsearch::before,.bigsearch::after{content:"";position:absolute;width:16px;height:16px;
+  border:2px solid var(--gold);pointer-events:none}
+.bigsearch::before{top:6px;left:6px;border-right:none;border-bottom:none}
+.bigsearch::after{bottom:6px;right:6px;border-left:none;border-top:none}
+.bigsearch .strip{position:absolute;top:0;right:14px;bottom:0;width:24px;
+  writing-mode:vertical-rl;letter-spacing:.55em;font-family:"Songti SC","SimSun",serif;
+  font-size:13px;color:var(--accent);display:flex;align-items:center;justify-content:center;
+  border-left:1px dashed var(--gold-soft)}
+.bigsearch-title{font-family:"Songti SC","SimSun",serif;font-size:19px;letter-spacing:.12em;color:var(--accent-deep)}
+.solve-field label{font-family:"Songti SC","SimSun",serif;letter-spacing:.08em}
+input[type=text],input[type=password],input[type=search],select,textarea{
+  border-color:#cfc2a8;border-radius:8px;background:#fffefb;transition:border-color .15s,box-shadow .15s}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);
+  box-shadow:0 0 0 3px rgba(168,50,38,.14)}
+/* 按钮：灯笼红主按钮 / 描边次按钮，按压反馈 */
+.btn{border-radius:999px;background:var(--accent);border-color:var(--accent-deep);
+  padding:9px 24px;letter-spacing:.06em;box-shadow:0 2px 6px rgba(140,42,31,.22);
+  transition:transform .12s,background .15s,box-shadow .15s}
+.btn:hover{background:var(--accent-deep);transform:translateY(-1px);
+  box-shadow:0 4px 10px rgba(140,42,31,.26)}
+.btn:active{transform:translateY(0) scale(.98);box-shadow:0 1px 3px rgba(140,42,31,.22)}
+.btn.ghost{background:transparent;color:var(--accent-deep);border-color:var(--accent);box-shadow:none}
+.btn.ghost:hover{background:var(--accent-soft)}
+.btn.plain{background:#fffefb;color:var(--ink);border-color:#cfc2a8;box-shadow:none}
+.btn.plain:hover{border-color:var(--gold);background:var(--soft)}
+.btn:disabled{transform:none;box-shadow:none}
+.btn:focus-visible,a:focus-visible,.tab:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.solve-submit .btn[type=submit]::before{content:"🏮 ";font-size:14px}
+/* 卡片与数据块 */
+.card{background:#fffefb;box-shadow:var(--shadow);transition:transform .15s,border-color .15s}
+.card:hover{transform:translateY(-2px);border-color:var(--gold)}
+.card h3{font-family:"Songti SC","SimSun",serif;letter-spacing:.04em}
+.stat{background:#fffefb;border-top:3px solid var(--gold-soft);box-shadow:var(--shadow)}
+.stat b{color:var(--accent-deep)}
+th{background:var(--soft)}
+.tag{background:#fffefb}
+.tag.hot{border-color:var(--accent)}
+.toolbar{background:var(--soft);border-radius:var(--radius)}
+.riddlebox{background:var(--paper);border:1px solid var(--gold-soft);
+  border-left:4px solid var(--accent);box-shadow:var(--shadow)}
+.notice{border-color:var(--gold-soft);background:#fdf6e0}
+.tab{border-radius:10px 10px 0 0;background:transparent}
+.tab.on{background:var(--accent-soft)}
+.methodgrid button{background:#fffefb;border-radius:8px;transition:border-color .15s,background .15s,transform .12s}
+.methodgrid button:hover{transform:translateY(-1px)}
+.opt{border-radius:8px;background:#fffefb;transition:border-color .15s,background .15s}
+.streambox{background:#fdf8ec;border-color:var(--line);border-radius:8px;color:#5c5344}
+.footer{border-top:1px solid var(--gold-soft);box-shadow:0 -3px 0 -2px var(--bg),0 -4px 0 -2px var(--gold-soft)}
+/* 结果展开动画 */
+@keyframes riseIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+#solveOut h2,#solveOut table,#aiSolveOut .riddlebox{animation:riseIn .35s ease both}
+/* 智能作答加载 = 点灯：小灯笼呼吸 */
+.lantern-loading{display:flex;align-items:center;gap:10px}
+.lantern-loading .flame{font-size:19px;animation:lightUp 1.15s ease-in-out infinite;display:inline-block}
+@keyframes lightUp{0%,100%{opacity:.45;transform:scale(.92)}50%{opacity:1;transform:scale(1.08)}}
+/* 深色模式：夜幕灯会，墨底暖光 */
+@media (prefers-color-scheme:dark){
+  :root{--ink:#ece4d4;--muted:#a99f8a;--line:#3d362b;--bg:#1c1915;--soft:#26221c;
+    --accent:#d96a55;--accent-deep:#e07a63;--accent-soft:#3a2721;
+    --gold:#c9a24d;--gold-soft:#5a4c2c;--paper:#221e18;
+    --shadow:0 1px 2px rgba(0,0,0,.35),0 4px 14px rgba(0,0,0,.3)}
+  .topbar{background:#211d17}
+  .mainnav a.on{background:var(--accent);color:#241a12}
+  .card,.stat,.methodgrid button,.opt,.tag{background:#26221c}
+  input[type=text],input[type=password],input[type=search],select,textarea,
+  .btn.plain{background:#26221c;color:var(--ink)}
+  .streambox{background:#26221c;color:#cbbfa5}
+  .notice{background:#2e2a1e}
+  tr:nth-child(even) td{background:#211d17}
+  .btn{color:#fff3e2}
+}
+@media (prefers-reduced-motion:reduce){
+  .lantern,.lantern-loading .flame{animation:none}
+  #solveOut h2,#solveOut table,#aiSolveOut .riddlebox{animation:none}
+  .btn,.card{transition:none}
+}
+@media (max-width:640px){
+  .bigsearch{padding:16px 40px 14px 16px;margin:16px 2px}
+  .bigsearch .strip{right:8px;width:20px;font-size:12px}
+}
