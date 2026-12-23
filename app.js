@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.7.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.7.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.7.0";
+var VER = "2.7.1";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -569,7 +569,7 @@ var META_CUES = { "无标记词": 1, "对应系统词": 1, "引文残句": 1, "�
 "虚词顿读": 1, "顿读分段": 1, "双线索并列": 1, "多线索并列": 1};
 /* 线索词命中 → 候选方法推荐（含理由）。返回 [{id,score,reasons[]}] 降序
    exclude：回放自评时排除该条自身对经验规律的贡献（留一法） */
-function recommendMethods(face, cat, extra, corr, signals, exclude, model) {
+function recommendMethods(face, cat, extra, corr, signals, exclude, model, userHint) {
 var f = norm(face), out = {};
 function add(id, score, reason) {
 if (!out[id]) out[id] = { id: id, score: 0, reasons: []};
@@ -611,7 +611,19 @@ if (lm && lm.enabled && lm.items.length) {
   var hint = learnHint(face, cat, lm, exclude);
   Object.keys(hint.boost).forEach(function (m) { add(m, hint.boost[m], hint.why[m][0]); });
 }
-var huiyiHint = /会意/.test(face) || /会意/.test(cat || "");
+/* 题目自带提示（如离合/会意法/粉底格）：命中方法名/大类名强加权，本地检索也按提示排 */
+if (userHint) {
+  var uh = String(userHint);
+  D.units.forEach(function (u) {
+    var nm = u.title.replace(/^\d+\./, "");
+    if (nm.length >= 2 && uh.indexOf(nm.replace(/法$/, "")) >= 0) add(u.id, 12, "题目提示「" + uh + "」指定此法");
+  });
+  (D.classes || []).forEach(function (c) {
+    if (uh.indexOf(c.name.replace(/（.*$/, "").replace(/类$/, "").split("/")[0]) >= 0)
+      c.methods.forEach(function (id) { add(id, 6, "题目提示「" + uh + "」属" + c.name); });
+  });
+}
+var huiyiHint = /会意/.test(face) || /会意/.test(cat || "") || /会意/.test(userHint || "");
 return Object.keys(out).map(function (k) {
   var r = out[k], cls = methodClass[r.id];
   if (!huiyiHint && cls && cls.id === "tax-huiyi") {
@@ -830,7 +842,7 @@ b.remove();
 var RIDDLE_TABLE_HEAD = "<table><tr><th>谜面</th><th>谜目</th><th>谜底</th><th>方法</th><th>难度</th><th>扣合解析</th></tr>";
 
 /* 解谜入口表单：谜面一行、谜目一行，各带说明（v2.1.1） */
-function solveFormHtml(faceId, catId, face, cat) {
+function solveFormHtml(faceId, catId, face, cat, hintId, hint) {
 return '<div class="solve-field"><label for="' + faceId + '">谜面</label>' +
 '<p class="field-help">谜面是题目本身，就是要猜的那句话。例如：记者前去，提到约见</p>' +
 '<input type="search" id="' + faceId + '" value="' + esc(face || "") +
@@ -839,6 +851,10 @@ return '<div class="solve-field"><label for="' + faceId + '">谜面</label>' +
 '<p class="field-help">谜目是答案的范围和格式，告诉你猜什么。例如：打一人物、15笔字、打一字。题目没给谜目时可以留空。</p>' +
 '<input type="text" id="' + catId + '" value="' + esc(cat || "") +
 '" placeholder="在这里输入谜目（可留空）" autocomplete="off" aria-label="谜目"></div>' +
+(hintId ? '<div class="solve-field"><label for="' + hintId + '">提示（可选）</label>' +
+'<p class="field-help">题目自带的提示或指定谜法填这里，AI 会优先按提示解。例如：离合、会意法、粉底格。没有提示就留空。</p>' +
+'<input type="text" id="' + hintId + '" value="' + esc(hint || "") +
+'" placeholder="如：离合、会意法、粉底格（可留空）" autocomplete="off" aria-label="提示"></div>' : "") +
 '<div class="solve-submit"><button class="btn" type="submit">让 AI 回答谜底</button></div>' +
 '<div class="meta">也可以把整句粘贴到谜面框（如“千里牵念情先往 15笔字”），系统会自动把谜目拆到第二行。</div>';
 }
@@ -866,7 +882,7 @@ app.innerHTML =
 "你为谜题补的每条解析都会入库并沉淀成线索规律（<a href=\"#/learn\">经验库</a>），越用越会。" + "</p>" +
 '<form class="bigsearch" id="homeSearch">' +
 '<div class="bigsearch-title">AI 解谜助手</div>' +
-solveFormHtml("hface", "hcat", "", "") +
+solveFormHtml("hface", "hcat", "", "", "hhint", "") +
 '<div class="meta">示例：<a href="#/solve?q=' + encodeURIComponent("千里牵念情先往 15笔字") + '">千里牵念情先往（15笔字）</a> · ' +
 '<a href="#/solve?q=' + encodeURIComponent("航天员乘飞船，直入太空 7笔字") + '">航天员乘飞船，直入太空（7笔字）</a> · ' +
 '<a href="#/solve?q=' + encodeURIComponent("千里相逢 打一字") + '">千里相逢（打一字）</a></div></form>' +
@@ -905,8 +921,10 @@ bindPasteSplit("hface", "hcat");
 document.getElementById("homeSearch").onsubmit = function (e) {
 e.preventDefault();
 var p = parseQuery(document.getElementById("hface").value, document.getElementById("hcat").value);
+var hh = document.getElementById("hhint").value.trim();
 location.hash = "#/solve" + (p.face? "?q=" + encodeURIComponent(p.face) +
-(p.cat? "&cat=" + encodeURIComponent(p.cat): ""): "");
+(p.cat? "&cat=" + encodeURIComponent(p.cat): "") +
+(hh? "&hint=" + encodeURIComponent(hh): ""): "");
 };
 loadMeta().then(function (meta) {
 var set = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v.toLocaleString("zh-CN");};
@@ -936,12 +954,13 @@ app.innerHTML = crumb([["AI 解谜助手"]]) + "<h1>AI 解谜助手</h1>" +
 (cfg.key? "已接入模型，可在此基础上智能作答。":
 '尚未接入模型——先看站内检索结果，去 <a href="#/settings">模型设置</a> 填自己的 Key 可解锁完整作答。') + "</p>" +
 '<form class="bigsearch" id="solveForm">' +
-solveFormHtml("face", "cat", parsed.face, parsed.cat) + "</form>" +
+solveFormHtml("face", "cat", parsed.face, parsed.cat, "hint", qs.get("hint") || "") + "</form>" +
 '<div id="solveOut"></div>' + savedHtml();
 bindSaved(app);
 var runSeq = 0;
 function run() {
 var p = parseQuery(document.getElementById("face").value, document.getElementById("cat").value);
+p.hint = document.getElementById("hint").value.trim();
 document.getElementById("face").value = p.face;
 document.getElementById("cat").value = p.cat;
 var out = document.getElementById("solveOut");
@@ -956,7 +975,7 @@ var extra = parts[0], big = { riddles: parts[1], xiehouyu: parts[2]}, hanzi = pa
 var tLoad = performance.now();
 var corr = corrHits(p.face, extra);
 var signals = signalHits(p.face, p.cat, extra);
-var recs = recommendMethods(p.face, p.cat, extra, corr, signals);
+var recs = recommendMethods(p.face, p.cat, extra, corr, signals, null, null, p.hint);
 var recIds = recs.map(function (r) { return r.id;});
 var lm = learnModel();
 var hint = (lm && lm.enabled) ? learnHint(p.face, p.cat, lm) : { boost: {}, why: {}, rules: [] };
@@ -969,6 +988,7 @@ var ms = Math.max(1, Math.round(performance.now() - tLoad));
 var loadMs = Math.round(tLoad - t0);
 var exacts = sims.filter(function (x) { return x.score >= 100;});
 var html = '<p class="meta">谜面「' + esc(p.face) + "」" + (p.cat? " · 谜目「" + esc(p.cat) + "」": "") +
+(p.hint? " · 提示「" + esc(p.hint) + "」": "") +
 " · 大题库检索用时约 " + ms + " ms（分片加载 " + loadMs + " ms，缓存后近乎为零）" +
 " · 经验库 " + (lm? lm.items.length: 0) + " 条解析 / " + (lm? Object.keys(lm.cues).length: 0) +
 " 条线索规律（策略 " + esc(lm? lm.strategy: "-") + "）" +
@@ -1141,8 +1161,10 @@ return String(a).split("（")[0]; }).join("；") + "\n" +
 "推不通就标存疑与置信，不硬编解析。" +
 "解析部件库用法：部件是已确认解析拆出的积木（如雪下→彐、兔→卯、个个→⺮），新题含相同字/词时优先套用部件再组合成底；只套部件不套整题答案，套用后须逐段覆盖谜面并复核笔画/面底不犯，套不通弃用并标疑点。" +
 "已学经验用法：优先沿用「同类已学解析」的扣合路径、分段方式与重组顺序；线索规律只用于排候选顺序，不能当答案证据。" +
+(p.hint? "题目自带提示「" + p.hint + "」：这是出题方给的指定谜法/谜格/线索，优先按此提示解题，methods 须包含提示对应的方法或谜格（grid 字段填提示中的谜格名），steps/reassembly/notes 中说明谜底如何扣合该提示；若按提示实在扣不通，须在 notes 明确标疑点并说明为何弃用提示，不得无视提示另起炉灶。" : "") +
 "输出要求：禁止输出思考过程，禁止解释文字，禁止markdown代码块，只输出一个JSON对象本身。";
 var user = "" + p.face + "\n" + (p.cat || "未给出") + "\n" +
+(p.hint? "题目提示（指定谜法/谜格，优先按此解）：" + p.hint + "\n": "") +
 "\n\n站内候选方法：\n" + (methodCtx || "无直接命中，考虑会意/借代类别解") +
 "\n\n站内相似条目（字谜/歇后语/例谜检索）：\n" + (simCtx || "无") +
 "\n\n已学经验（同类谜题与用户补齐的解析）：\n" + (learnedCtx || "无") +
