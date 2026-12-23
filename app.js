@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.10.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.11.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -7,7 +7,63 @@ var D = window.DENGMI_DATA;
 var unitById = {}, methodClass = {};
 D.units.forEach(function (u) { unitById[u.id] = u;});
 D.classes.forEach(function (c) { c.methods.forEach(function (m) { methodClass[m] = c;});});
-var app = document.getElementById("app");
+var app = el("app");
+/* 小助手：el 取元素、qsa 批量查询，避免全站重复长表达式 */
+function el(id) { return document.getElementById(id); }
+function qsa(root, sel) { return root.querySelectorAll(sel); }
+function qs(root, sel) { return root.querySelector(sel); }
+function val(id) { return el(id).value.trim(); }
+/* 反馈条：kind=ok/bad/info 显示，kind="" 清空；html=true 时按 HTML 填 */
+function setFb(elm, kind, msg, html) {
+  if (!elm) return;
+  elm.className = kind ? "feedback show " + kind : "feedback";
+  if (html) elm.innerHTML = msg || ""; else elm.textContent = msg || "";
+}
+function uid(prefix) { return prefix + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36); }
+function faceKey(face, cat) { return norm(face) + "|" + norm(cat); }
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+function confText(r) { return r.confidence == null ? "未给出" :
+  (typeof r.confidence === "number" ? Math.round(r.confidence * 100) + "%" : String(r.confidence)); }
+/* steps 展示前过滤：detail 问号密集的是思考碎片，不当解析展示 */
+function cleanSteps(r) { return normSteps(r).filter(function (st) {
+  return ((String(st.detail || "").match(/[?？]/g) || []).length < 3); }); }
+function stepsTableHtml(steps, detailHead, resultHead, dash) {
+  var d = dash ? "—" : "";
+  return "<table><tr><th>谜面分段</th><th>操作</th><th>" + detailHead + "</th><th>" +
+    (resultHead || "中间结果") + "</th></tr>" + steps.map(function (st) {
+      return "<tr><td>" + esc(st.segment || d) + "</td><td>" + esc(st.operation || d) +
+        "</td><td>" + esc(st.detail || "") + "</td><td>" + esc(st.result || "") + "</td></tr>";
+    }).join("") + "</table>";
+}
+/* 粘贴/手动/OCR 拆分成功后的统一提示语 */
+function splitNoteText(face, cat, hint, showEmptyCat) {
+  return "已自动拆分填入：谜面「" + face + "」" +
+    (cat ? " · 谜目「" + cat + "」" : (showEmptyCat ? " · 谜目（空）" : "")) +
+    (hint ? " · 提示「" + hint + "」" : "") + "，请核对无误再作答。";
+}
+function downloadBlob(blob, name) {
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+}
+/* 错误思考摘要：完整思考截头尾（反思 prompt 用） */
+function reasoningSummary(text) {
+  text = String(text || "");
+  return text.slice(0, 600) + (text.length > 900 ? " …… " + text.slice(-300) : "");
+}
+/* 粘贴整段「谜底：… 解析：…」自动识别（正解框/思考复盘共用），只在带标签时拦截 */
+function bindEntryPaste(targets, apply) {
+  (Array.isArray(targets) ? targets : [targets]).forEach(function (t) {
+    if (!t) return;
+    t.addEventListener("paste", function (e) {
+      var text = (e.clipboardData || window.clipboardData).getData("text");
+      if (!/(谜底|答案|解析|谜法|扣合)\s*[：:]/.test(text)) return;
+      var parsed = parseEntry(text);
+      if (!parsed.answer && !parsed.explain) return;
+      e.preventDefault(); apply(parsed);
+    });
+  });
+}
 
 function esc(s) { return String(s == null? "": s).replace(/[&<>"']/g, function (c) {
 return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c];});}
@@ -23,19 +79,15 @@ return '<div class="crumb"><a href="#/">首页</a>' + parts.map(function (p) {
 return " / " + (p[1]? '<a href="' + p[1] + '">' + esc(p[0]) + "</a>": esc(p[0]));}).join("") + "</div>";
 }
 function setTitle(t) { document.title = t + " · 溪寒灯谜";}
-function navOn(k) { document.querySelectorAll("[data-nav]").forEach(function (a) {
+function navOn(k) { qsa(document, "[data-nav]").forEach(function (a) {
 a.classList.toggle("on", a.getAttribute("data-nav") === k);});}
 function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？,.!?;:""''（）()]/g, "").trim();}
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
-   字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
-   解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
-   SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.10.3";
+   字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
+var VER = "2.11.0";
 
-/* v2.10.0 培养式系统提示词：站内 AI 解谜助手的“训练大纲”。
-   旧版 extra.prompt+discipline+模板拼接约1262字且与JSON要求冲突（先给谜底 vs steps在前），
-   新版只说一遍、顺序统一：先扣合后谜底。全文另存 AI-TRAINING-PROMPT.md。 */
+/* v2.10.0 培养式系统提示词：站内 AI 解谜助手的“训练大纲”。 */
 var SOLVE_SYSTEM_PROMPT =
 "你是溪寒灯谜的 AI 解谜助手，正在被培养成灯谜专家：每道题都按同一套纪律解，答错后从反思规律里学，不重蹈覆辙。\n" +
 "【解题流程】1判类与谜目：先定谜类，谜目限定类别/字数/笔画/谜格，候选必须先满足限定，时效谜目（APP/新闻/热词）候选含新事物。2查提示与谜格：题目自带提示是指定谜法/谜格，优先按提示解，扣不通在 notes 说明弃用理由；有谜格先做读法变换。3选方法：形问题离合/象形，音问题谐音，义问题借代/用典/别解；明说会意才用会意，没提先试离合/谐音/借代/谜格，会意最后。操作词（头尾/前后/上下/里外/去入/合会/行走）先按离合操作理解，一个提示字可管多字，试两种断句。4逐段扣合：假设谜底后逐字拆开，与谜面分段一一映射，每段写清原文→操作→部件，零抛荒、零踏空，衬字注明；整句语义只作最后校验，不作生成依据。5重组验证：部件拼回谜底，查面底不犯（含通假）、双向覆盖、唯一性、笔画字数；生僻字不排除，人名地名歌曲须真实存在。\n" +
@@ -125,15 +177,8 @@ function signalHits(face, cat, extra) {
   return out;
 }
 
-
 /* ================= 自学习内核（v2.6.5）：经验库 / 解析理解 / 策略迭代 =================
-   用户为谜题补一条解析，系统就要读懂它、把题与解析存进题库，并在之后的解题里调用。
-   知识来源两条，走同一条学习管线：
-     ① learn/corpus.json → build_learning.py → data/learning.json（全站经验库，构建期生成）
-     ② 「经验库」页面新增 / 批量导入 / 纠错 → localStorage 我的题库（本机经验，立即生效）
-   学习产物：经验条目（面/目/底/解析/推断方法/逐段步骤）、线索规律（谜面词→方法共现）、
-   谜目先验（谜目→方法）、策略版本（S 版本号）与回放自评（拿经验库自身当考题测 top1/top3）。
-   使用位置：方法推荐加权、相似检索原题命中、提示词注入同类解析、题库查阅。 */
+   用户为谜题补一条解析，系统就要读懂它、把题与解析存进题库，并在之后的解题里调用。 */
 var LEARN_KEY = "dengmi_learn";
 var LEARN_STATE = null;      // 学习模型（惰性构建）
 var _learnCorpus = null;     // data/learning.json 的 items
@@ -275,8 +320,7 @@ function methodsFromText(t) {
   });
   return out;
 }
-/* 读懂一段自由文本（页面粘贴用）：支持「谜面/谜目/谜底/解析」标注，
-   也支持 AI 解谜结果格式（谜底/谜法 + 分段解析，无谜面时不乱填、给出推测供确认） */
+/* 读懂一段自由文本（页面粘贴用）：支持「谜面/谜目/谜底/解析」标注，也支持 AI 解谜结果格式（谜底/谜法 + 分段解析，无谜面时不乱填、给出推测供确认） */
 function parseEntry(text) {
   var out = { face: "", cat: "", answer: "", explain: "", source: "", methods: [], faceGuess: "" };
   var t = String(text || "").trim();
@@ -391,13 +435,12 @@ function learnTokens(f) {
   for (i = 0; i < f.length; i++) if (LEARN_CUE_CHARS.indexOf(f[i]) >= 0) out[f[i]] = 1;
   return Object.keys(out).slice(0, 40);
 }
-/* 构建学习模型：条目 + 线索规律（词→方法计数）+ 谜目先验 + 策略版本
-   本机条目优先：同面同目时用本机（用户新增/纠错）覆盖全站经验库。 */
+/* 构建学习模型：条目 + 线索规律（词→方法计数）+ 谜目先验 + 策略版本 */
 function buildLearnModel(corpus, local, enabled) {
   var items = learnItemsOf(local, "mine"), seen = {};
-  items.forEach(function (x) { seen[norm(x.face) + "|" + norm(x.cat)] = 1; });
+  items.forEach(function (x) { seen[faceKey(x.face, x.cat)] = 1; });
   learnItemsOf(corpus, "corpus").forEach(function (x) {
-    var k = norm(x.face) + "|" + norm(x.cat);
+    var k = faceKey(x.face, x.cat);
     if (seen[k]) return;
     seen[k] = 1;
     items.push(x);
@@ -406,7 +449,7 @@ function buildLearnModel(corpus, local, enabled) {
   items.forEach(function (it) {
     it.tokens = learnTokens(norm(it.face));
     it.tokens.forEach(function (t) { tokens[t] = (tokens[t] || 0) + 1; });
-    var key = norm(it.face) + "|" + norm(it.cat);
+    var key = faceKey(it.face, it.cat);
     if (!byFace[key]) byFace[key] = it;
     var ck = norm(it.cat);
     if (ck) cats[ck] = cats[ck] || {};
@@ -434,8 +477,7 @@ function learnModel() {
   LEARN_STATE = buildLearnModel(_learnCorpus || [], st.items, st.enabled);
   return LEARN_STATE;
 }
-/* 线索规律加权：谜面词在这条经验里出现 → 该法加分。
-   exclude 用于回放自评的「留一法」：把自己对规律的贡献减掉，避免自证。 */
+/* 线索规律加权：谜面词在这条经验里出现 → 该法加分。 */
 function learnHint(face, cat, model, exclude) {
   model = model || learnModel();
   var f = norm(face), tokens = learnTokens(f);
@@ -499,17 +541,15 @@ function validateLearnEntry(it) {
   if (!inf.ids.length) warnings.push("解析里没识别出方法词，入库后主要作相似检索用");
   return { errors: errors, warnings: warnings, methods: inf.ids, how: inf.how };
 }
-/* 存进我的题库并立刻学习；返回新增/跳过与识别结果。
-   overwrite=true（AI 作答判定 ✓/✗）：覆盖本机同面同目条目；
-   与全站经验库同面同底则不重复，答案不同则作为本机纠正条目（本机优先）。 */
+/* 存进我的题库并立刻学习；返回新增/跳过与识别结果。 */
 function learnAdd(rawList, origin, overwrite) {
   var st = learnLocal(), added = [], skipped = [];
   var localByKey = {}, corpusByKey = {};
   buildLearnModel([], st.items, st.enabled).items.forEach(function (x) {
-    localByKey[norm(x.face) + "|" + norm(x.cat)] = x;
+    localByKey[faceKey(x.face, x.cat)] = x;
   });
   buildLearnModel(_learnCorpus || [], [], st.enabled).items.forEach(function (x) {
-    corpusByKey[norm(x.face) + "|" + norm(x.cat)] = x;
+    corpusByKey[faceKey(x.face, x.cat)] = x;
   });
   (rawList || []).forEach(function (raw) {
     if (!raw) return;
@@ -517,7 +557,7 @@ function learnAdd(rawList, origin, overwrite) {
     var cat = cleanMd(raw.cat || "").trim();
     var answer = cleanMd(raw.answer || "").trim();
     if (!norm(face) || !norm(answer)) { skipped.push("「" + (face || "?") + "」缺谜面或谜底"); return; }
-    var key = norm(face) + "|" + norm(cat);
+    var key = faceKey(face, cat);
     var dupLocal = localByKey[key];
     if (dupLocal && !overwrite) {
       skipped.push("「" + face + "」已在题库中（同面同目；纠错可用 AI 作答的 ✗ 覆盖）");
@@ -532,7 +572,7 @@ function learnAdd(rawList, origin, overwrite) {
     }
     var inf = inferMethods(face, raw.explain || raw.explanation || "", cat, raw.methods || []);
     var item = {
-      id: "u" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36),
+      id: uid("u"),
       face: face, cat: cat, answer: answer,
       explain: cleanMd(raw.explain || raw.explanation || "").trim(),
       methods: inf.ids,
@@ -545,7 +585,7 @@ function learnAdd(rawList, origin, overwrite) {
     if (dupLocal) {
       item.id = dupLocal.id || item.id;
       st.items = st.items.map(function (x) {
-        return (norm(x.face) + "|" + norm(x.cat)) === key ? item : x;
+        return (faceKey(x.face, x.cat)) === key ? item : x;
       });
     } else {
       st.items.unshift(item);
@@ -581,7 +621,7 @@ function solveLogAdd(rec) {
     learnSaveLocal(st);
     return last;
   }
-  rec.id = "g" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+  rec.id = uid("g");
   rec.at = new Date().toISOString();
   st.log.unshift(rec);
   st.log = st.log.slice(0, 300);
@@ -594,15 +634,13 @@ function solveLogVerdict(id, verdict, patch) {
   learnSaveLocal(st);
 }
 /* ================= 二次反思（v2.9.5） =================
-   AI 答错后用户给正解+解析，同一模型反思错因并总结可复用规律（部件/方法层面，
-   不记整题），存本机经验库 st.reflections，按来源模型标注；下次智能作答只注入
-   最相关 2-3 条并去重，避免上下文越堆越长（见 v2.9.2 prompt 审计）。 */
+   AI 答错后用户给正解+解析，同一模型反思错因并总结可复用规律（部件/方法层面， */
 function reflectLoad() { return learnLocal().reflections || []; }
 function reflectSave(rec) {
   var st = learnLocal();
-  var key = norm(rec.face) + "|" + norm(rec.cat) + "|" + norm(rec.correctAnswer) + "|" + rec.modelKey;
+  var key = faceKey(rec.face, rec.cat) + "|" + norm(rec.correctAnswer) + "|" + rec.modelKey;
   st.reflections = (st.reflections || []).filter(function (x) {
-    return (norm(x.face) + "|" + norm(x.cat) + "|" + norm(x.correctAnswer) + "|" + x.modelKey) !== key;
+    return (faceKey(x.face, x.cat) + "|" + norm(x.correctAnswer) + "|" + x.modelKey) !== key;
   });
   st.reflections.unshift(rec);
   st.reflections = st.reflections.slice(0, 200);
@@ -678,8 +716,7 @@ function reflectMessages(p, wrongAnswer, wrongSummary, correctAnswer, correctExp
     "每字段一两句、简洁，不要长篇。";
   return [{ role: "system", content: sys }, { role: "user", content: user }];
 }
-/* 执行一次二次反思并存经验库（即时纠错与历史批量反思共用）；
-   解析可选：无解析时模型反推 derivedExplain，推不通在 doubt 标疑点。 */
+/* 执行一次二次反思并存经验库（即时纠错与历史批量反思共用）； */
 function runReflect(o) {
   return callLLMJSON(o.cfg, reflectMessages(o.p, o.wrongAnswer, o.wrongSummary, o.ans, o.exp), 2000,
     o.onDelta || null,
@@ -691,7 +728,7 @@ function runReflect(o) {
     var latest = thinkLoad()[0];
     var modelKey = (latest && latest.kind === "二次反思") ? latest.modelKey
       : thinkModelKey(o.cfg.provider, o.cfg.model);
-    var saved = reflectSave({ id: "r" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36),
+    var saved = reflectSave({ id: uid("r"),
       at: new Date().toISOString(), face: o.p.face, cat: o.p.cat, hint: o.p.hint || "",
       wrongAnswer: o.wrongAnswer || "", correctAnswer: o.ans,
       explain: o.exp || refl.derivedExplain || "",
@@ -720,9 +757,7 @@ function reflectResultHtml(refl, modelKey, bankNote) {
     '<a href="#/think">思考复盘</a>（类型：二次反思）。</p></div>';
 }
 /* ================= 继续追问（v2.10.2 并入） =================
-   作答有问题（只给谜底/解析不对/谜目没验证）时用户继续追问，同一模型修正补全；
-   多轮历轮保留，每轮进思考记录（类型：追问修正）。满意后一键存经验库，
-   仍答错走上方「✗ 答错了」二次反思（以最新修正版为准）。 */
+   作答有问题（只给谜底/解析不对/谜目没验证）时用户继续追问，同一模型修正补全； */
 function followSummary(r) {
   r = r || {};
   var methods = Array.isArray(r.methods) ? r.methods.join(" + ") : (r.methods || "");
@@ -761,21 +796,15 @@ function followMessages(p, initial, rounds, question) {
 function followResultHtml(r, errs, roundNo) {
   r = r || {};
   var methods = Array.isArray(r.methods) ? r.methods : (r.methods ? [r.methods] : []);
-  var steps = normSteps(r).filter(function (st) {
-    return ((String(st.detail || "").match(/[?？]/g) || []).length < 3);
-  });
-  var conf = r.confidence == null ? "未给出" :
-    (typeof r.confidence === "number" ? Math.round(r.confidence * 100) + "%" : String(r.confidence));
+  var steps = cleanSteps(r);
+  var conf = confText(r);
   return '<div class="riddlebox"><div class="cat">第 ' + roundNo + " 轮修正 · 置信度 " + esc(conf) +
     (errs && errs.length ? ' · <span style="color:var(--bad)">自动校验存疑：' + esc(errs.join("；")) + "</span>"
       : " · 自动校验通过") + '</div><div class="face">谜底：' + esc(r.answer || "（空）") + "</div>" +
     "<p><b>谜格：</b>" + esc(r.grid || "无格") +
     "　<b>谜法（主+辅）：</b>" + esc(methods.join(" + ") || "未给出") + "</p>" +
-    (steps.length ? "<table><tr><th>谜面分段</th><th>操作</th><th>逐字解析</th><th>中间结果</th></tr>" +
-      steps.map(function (st) {
-        return "<tr><td>" + esc(st.segment || "") + "</td><td>" + esc(st.operation || "") +
-          "</td><td>" + esc(st.detail || "") + "</td><td>" + esc(st.result || "") + "</td></tr>";
-      }).join("") + "</table>" : "<p><b>逐字解析：</b>" + esc(r.explain || "未给出") + "</p>") +
+    (steps.length ? stepsTableHtml(steps, "逐字解析")
+      : "<p><b>逐字解析：</b>" + esc(r.explain || "未给出") + "</p>") +
     "<p><b>组合过程（重组验证）：</b>" + esc(normReassembly(r) || r.reassembly || "未给出") + "</p>" +
     "<p><b>谜目验证：</b>" + esc(r.check || "未给出") + "</p>" +
     ((r.notes || r.doubt) ? "<p><b>说明/存疑：</b>" + esc(r.notes || r.doubt) + "</p>" : "") + "</div>";
@@ -791,9 +820,7 @@ function thinkMarkReflected(id, patch) {
   });
   thinkSaveList(list);
 }
-/* 已反思的智能作答记录（v2.10.1 并入）：只标记、绝不自动删除，
-   删不删由用户自己决定——单条删除按钮或「清理已反思」批量按钮（点击确认才删）。
-   二次反思记录本身不算已反思原记录，清理时保留。 */
+/* 已反思的智能作答记录（v2.10.1 并入）：只标记、绝不自动删除，删不删由用户自己决定——单条删除按钮或「清理已反思」批量按钮（点击确认才删）。 */
 function thinkIsReflected(rec) {
   return !!(rec && rec.kind === "智能作答" && rec.reflectedAt);
 }
@@ -810,8 +837,7 @@ function thinkWrongAnswer(rec) {
   var m = raw.match(/"answer"\s*:\s*"([^"]+)"/);
   return m ? m[1] : "";
 }
-/* 思考记录的答案信息：模型答了什么、正解是什么、对错如何（列表醒目展示+详情置顶用）。
-   正解来源：记录自身 correctAnswer（已反思/反思记录新版直存）→ 经验库反思规律按谜面回查（旧记录）。 */
+/* 思考记录的答案信息：模型答了什么、正解是什么、对错如何（列表醒目展示+详情置顶用）。 */
 function thinkParseAnswer(rec) {
   var raw = String((rec && rec.answer) || "");
   try { var j = JSON.parse(raw); if (j && typeof j === "object") return j; } catch (e) {}
@@ -874,9 +900,7 @@ function thinkAnswerLineHtml(rec) {
 /* 展开详情置顶：答案+解析在前，思考过程在后 */
 function thinkAnswerDetailHtml(rec) {
   var info = thinkAnswerInfo(rec), r = info.parsed;
-  var steps = normSteps(r).filter(function (st) {
-    return ((String(st.detail || "").match(/[?？]/g) || []).length < 3);
-  });
+  var steps = cleanSteps(r);
   var methods = Array.isArray(r.methods) ? r.methods.join(" + ") : (r.methods || "");
   var html = '<div class="riddlebox thinkAnsBox">';
   if (info.isReflect) {
@@ -905,11 +929,7 @@ function thinkAnswerDetailHtml(rec) {
         ? "<p>正确答案：<b class=\"thinkAnsBig\">" + esc(info.correctAns) + "</b></p>" : "") +
       (info.correctExplain ? "<p><b>正解解析：</b>" + esc(info.correctExplain) + "</p>" : "") +
       (methods ? "<p><b>方法：</b>" + esc(methods) + "</p>" : "") +
-      (steps.length ? "<p><b>逐段扣合：</b></p><table><tr><th>谜面分段</th><th>操作</th><th>说明</th><th>中间结果</th></tr>" +
-        steps.map(function (st) {
-          return "<tr><td>" + esc(st.segment || "") + "</td><td>" + esc(st.operation || "") +
-            "</td><td>" + esc(st.detail || "") + "</td><td>" + esc(st.result || "") + "</td></tr>";
-        }).join("") + "</table>"
+      (steps.length ? "<p><b>逐段扣合：</b></p>" + stepsTableHtml(steps, "说明")
         : (r.explain ? "<p><b>解析：</b>" + esc(r.explain) + "</p>" : "")) +
       (normReassembly(r) ? "<p><b>重组验证：</b>" + esc(normReassembly(r)) + "</p>" : "") +
       (r.check ? "<p><b>校验：</b>" + esc(r.check) + "</p>" : "") +
@@ -976,8 +996,7 @@ return { face: q, cat: cat};
 /* 非字面线索词（方法论描述语，不拿来扫谜面） */
 var META_CUES = { "无标记词": 1, "对应系统词": 1, "引文残句": 1, "典故名": 1, "典故事": 1,
 "虚词顿读": 1, "顿读分段": 1, "双线索并列": 1, "多线索并列": 1};
-/* 线索词命中 → 候选方法推荐（含理由）。返回 [{id,score,reasons[]}] 降序
-   exclude：回放自评时排除该条自身对经验规律的贡献（留一法） */
+/* 线索词命中 → 候选方法推荐（含理由）。返回 [{id,score,reasons[]}] 降序 */
 function recommendMethods(face, cat, extra, corr, signals, exclude, model, userHint) {
 var f = norm(face), out = {};
 function add(id, score, reason) {
@@ -1043,8 +1062,7 @@ return Object.keys(out).map(function (k) {
 }).sort(function (a, b) { return b.score - a.score;}).slice(0, 6);
 }
 
-/* 解析部件库（v2.6.5）：记解析部件而非整题。触发词/字命中→可套用部件，
-   遇含相同字的新题直接套部件再组合；部件只是积木，须与全题扣合复核。 */
+/* 解析部件库（v2.6.5）：记解析部件而非整题。触发词/字命中→可套用部件，遇含相同字的新题直接套部件再组合；部件只是积木，须与全题扣合复核。 */
 function partsFor(face, limit) {
   var f = norm(face); if (!f || !D.parts) return [];
   var scored = [];
@@ -1101,8 +1119,7 @@ return hay.indexOf(kw) >= 0;
 });
 }
 
-/* 大题库相似检索：原例谜 + CC-Riddle 字谜 + 歇后语 + 手册29例，统一打分排序。
-   原题命中（score>=100）全部保留并直接给谜底+来源；待核例只给候选并标注。 */
+/* 大题库相似检索：原例谜 + CC-Riddle 字谜 + 歇后语 + 手册29例，统一打分排序。 */
 function scoreFace(f, fSet, fBi, rf) {
   var score = 0, why = [];
   if (rf === f) { score += 100; why.push("原题命中"); }
@@ -1240,10 +1257,10 @@ tags(r.methods) + "</td><td>" + "★".repeat(r.difficulty) + '</td><td><span cla
 esc(r.explain) + "</span></td></tr>";
 }
 function bindReveal(root) {
-root.querySelectorAll(".reveal").forEach(function (b) {
+qsa(root, ".reveal").forEach(function (b) {
 b.onclick = function () {
 var tr = b.closest("tr");
-tr.querySelectorAll(".ans,.exp").forEach(function (s) { s.hidden = false;});
+qsa(tr, ".ans,.exp").forEach(function (s) { s.hidden = false;});
 b.remove();
 };
 });
@@ -1274,26 +1291,23 @@ ocrBlockHtml(faceId) +
 function loadDraft() { var d = store("dengmi_draft"); return d && typeof d === "object" ? d : {}; }
 function saveDraft(face, cat, hint) { store("dengmi_draft", { face: face || "", cat: cat || "", hint: hint || "" }); }
 function bindDraft(faceId, catId, hintId) {
-  var f = document.getElementById(faceId), c = document.getElementById(catId), h = hintId ? document.getElementById(hintId) : null;
+  var f = el(faceId), c = el(catId), h = hintId ? el(hintId) : null;
   if (!f || !c) return;
   function save() { saveDraft(f.value, c.value, h ? h.value : ""); }
-  [f, c, h].forEach(function (el) { if (el) { el.addEventListener("input", function () { save(); var out = document.getElementById("solveOut"); if (out && out.innerHTML) out.innerHTML = '<div class="notice">题目已修改，上一题结果已清除，点「让 AI 回答谜底」重新作答。</div>'; }); el.addEventListener("change", save); } });
+  [f, c, h].forEach(function (elm) { if (elm) { elm.addEventListener("input", function () { save(); var out = el("solveOut"); if (out && out.innerHTML) out.innerHTML = '<div class="notice">题目已修改，上一题结果已清除，点「让 AI 回答谜底」重新作答。</div>'; }); elm.addEventListener("change", save); } });
   f.addEventListener("paste", function () { setTimeout(save, 50); }); /* 粘贴自动拆谜目后也存 */
-  var clr = document.querySelector("[data-clear-draft]");
+  var clr = qs(document, "[data-clear-draft]");
   if (clr) clr.onclick = function () {
     f.value = ""; c.value = ""; if (h) h.value = ""; saveDraft("", "", "");
-    var drop = document.getElementById(faceId + "-ocr-drop");
+    var drop = el(faceId + "-ocr-drop");
     if (drop && drop._clearOcr) drop._clearOcr(); /* 清空一并移除图片/取消识别（v2.10.1） */
-    var note = document.getElementById(faceId + "-paste-note");
+    var note = el(faceId + "-paste-note");
     if (note) note.textContent = "也可以把整段粘贴到谜面框（如“谜面：… 谜目：打一字 提示：离合”或“…（打一成语）”），系统会自动拆到各栏，拆完请核对。";
-    var out2 = document.getElementById("solveOut"); if (out2) out2.innerHTML = "";
+    var out2 = el("solveOut"); if (out2) out2.innerHTML = "";
     f.focus();
   };
 }
-/* 粘贴整段题目时自动识别谜面/谜目/提示并填入各栏（v2.9.4）。
-   只认明确信号：带冒号的标签（谜面：/谜目：/提示：/谜法：/谜格：）、
-   括号里的谜目或提示（（打一成语）（提示：离合））、句尾明确的谜目短语
-   （… 打一字，13画 / … 15笔字）。识别不到就不拆、按普通粘贴处理，不乱猜。 */
+/* 粘贴整段题目时自动识别谜面/谜目/提示并填入各栏（v2.9.4）。 */
 function parsePasteRiddle(text) {
   var raw = cleanMd(String(text || "")).trim().replace(/^\d+\s*[.、)]\s*/, "");
   if (!raw || raw.length > 600) return null;
@@ -1333,8 +1347,7 @@ function parsePasteRiddle(text) {
       var hm = inner.match(/^(?:提示|谜法|谜格|方法)\s*[：:]?\s*(.+)$/);
       if (hm && !hint) { hint = cleanSeg(hm[1]); found.push("提示"); return " "; }
       if (isCatText(inner) && !cat) { cat = inner; found.push("谜目"); return " "; }
-      /* 句尾括号短语多半是谜目（如（节气一）（演员）（日常行为）（美酒别称））：
-         括号在句尾、内文简短且非方位/方法词时拆为谜目，覆盖旧谜目 */
+      /* 句尾括号短语多半是谜目（如（节气一）（演员）（日常行为）（美酒别称））：括号在句尾、内文简短且非方位/方法词时拆为谜目，覆盖旧谜目 */
       var rest = s.slice(offset + all.length).replace(/[\s。．.；;，,、]/g, "");
       var before = s.slice(0, offset).replace(/[\s。．.；;，,、]/g, "");
       if (!cat && !rest && before.length >= 2 && inner.length >= 2 && inner.length <= 20 &&
@@ -1398,13 +1411,13 @@ function parsePasteRiddle(text) {
 }
 /* 谜面/谜目/提示任一框粘贴整段题目，自动拆分填入各栏并存草稿 */
 function bindPasteSplit(faceId, catId, hintId) {
-  var faceEl = document.getElementById(faceId), catEl = document.getElementById(catId);
-  var hintEl = hintId ? document.getElementById(hintId) : null;
-  var noteEl = document.getElementById(faceId + "-paste-note");
+  var faceEl = el(faceId), catEl = el(catId);
+  var hintEl = hintId ? el(hintId) : null;
+  var noteEl = el(faceId + "-paste-note");
   if (!faceEl || !catEl) return;
-  [faceEl, catEl, hintEl].forEach(function (el) {
-    if (!el) return;
-    el.addEventListener("paste", function (e) {
+  [faceEl, catEl, hintEl].forEach(function (elm) {
+    if (!elm) return;
+    elm.addEventListener("paste", function (e) {
       var text = "";
       if (e.clipboardData) text = e.clipboardData.getData("text");
       else if (window.clipboardData) text = window.clipboardData.getData("Text");
@@ -1414,13 +1427,11 @@ function bindPasteSplit(faceId, catId, hintId) {
       faceEl.value = p.face; if (p.cat) catEl.value = p.cat;
       if (hintEl && p.hint) hintEl.value = p.hint;
       saveDraft(faceEl.value, catEl.value, hintEl ? hintEl.value : "");
-      if (noteEl) noteEl.textContent = "已自动拆分填入：谜面「" + p.face + "」" +
-        (catEl.value ? " · 谜目「" + catEl.value + "」" : " · 谜目（空）") +
-        (hintEl && hintEl.value ? " · 提示「" + hintEl.value + "」" : "") + "，请核对无误再作答。";
+      if (noteEl) noteEl.textContent = splitNoteText(p.face, catEl.value,
+        hintEl ? hintEl.value : "", true);
     });
   });
-  /* v2.10.2 手动输入/编辑谜面也拆分（不只粘贴）：停顿600ms或失焦时识别括号谜目/提示；
-     只覆盖识别到的栏位，删谜面不连带删谜目/提示 */
+  /* v2.10.2 手动输入/编辑谜面也拆分（不只粘贴）：停顿600ms或失焦时识别括号谜目/提示； */
   var _mt = null;
   function manualSplit() {
     var v = faceEl.value.trim(); if (!v) return;
@@ -1430,29 +1441,87 @@ function bindPasteSplit(faceId, catId, hintId) {
     if (p.cat) catEl.value = p.cat;
     if (hintEl && p.hint) hintEl.value = p.hint;
     saveDraft(faceEl.value, catEl.value, hintEl ? hintEl.value : "");
-    if (noteEl) noteEl.textContent = "已自动拆分填入：谜面「" + p.face + "」" +
-      (catEl.value ? " · 谜目「" + catEl.value + "」" : "") +
-      (hintEl && hintEl.value ? " · 提示「" + hintEl.value + "」" : "") + "，请核对无误再作答。";
+    if (noteEl) noteEl.textContent = splitNoteText(p.face, catEl.value,
+      hintEl ? hintEl.value : "");
   }
   faceEl.addEventListener("input", function () { clearTimeout(_mt); _mt = setTimeout(manualSplit, 600); });
   faceEl.addEventListener("blur", manualSplit);
 }
 
-
 /* ================= 图片识别（v2.9.6）：拖拽/粘贴/上传，像聊天框一样放图 =================
-   路线：已配置视觉模型（BYOK 多模态，图片发给所选厂商）优先；
-   否则浏览器端 Tesseract.js 中文 OCR 兜底（图片不上传，首次需联网加载识别包）。 */
-/* v2.10.1 移除图片：预览图带「✕ 移除图片」，识别进行中也可点——
-   用序号作废本次识别，迟到的结果/进度不再填栏、不再改状态（底层 OCR/模型调用不强杀，只忽略结果）。 */
+   路线：已配置视觉模型（BYOK 多模态，图片发给所选厂商）优先； */
+/* v2.10.1 移除图片：预览图带「✕ 移除图片」，识别进行中也可点—— */
 function clearOcrPreview(preview) {
   if (!preview) return;
-  var img = preview.querySelector("img");
+  var img = qs(preview, "img");
   if (img) { if (img._url) { URL.revokeObjectURL(img._url); img._url = null; } img.removeAttribute("src"); }
   preview.hidden = true;
 }
 function clearAllOcrIn(root) {
   if (!root || !root.querySelectorAll) return;
-  root.querySelectorAll("[data-ocr-clearable]").forEach(function (z) { if (z._clearOcr) z._clearOcr(); });
+  qsa(root, "[data-ocr-clearable]").forEach(function (z) { if (z._clearOcr) z._clearOcr(); });
+}
+/* 图片识别统一运行器（解谜表单/迷你区/经验库粘贴区共用）：预览、忙碌锁、移除作废（序号）、状态提示只写一份； */
+function showOcrPreview(preview, file) {
+  if (!preview) return;
+  var img = qs(preview, "img");
+  if (img) { if (img._url) URL.revokeObjectURL(img._url);
+    img._url = URL.createObjectURL(file); img.src = img._url; }
+  preview.hidden = false;
+}
+function makeOcrRunner(o) {
+  var busy = false, seq = 0;
+  function setStatus(t) { if (o.status) o.status.textContent = t; }
+  function clear() {
+    seq++; busy = false; if (o.btn) o.btn.disabled = false;
+    clearOcrPreview(o.preview);
+    if (o.onClear) o.onClear();
+    setStatus(o.clearStatus || "");
+    if (o.fileEl) o.fileEl.value = "";
+  }
+  function handle(file) {
+    if (!file || busy) return;
+    var my = ++seq;
+    busy = true; if (o.btn) o.btn.disabled = true;
+    showOcrPreview(o.preview, file);
+    recognizeImage(file, function (t) { if (my === seq) setStatus(t); }).then(function (r) {
+      if (my !== seq) return; /* 已移除图片：迟到结果不填栏 */
+      setStatus(o.onText(r));
+    }).catch(function (err) {
+      if (my !== seq) return;
+      setStatus("识别失败：" + String((err && err.message) || err));
+    }).then(function () { if (my === seq) { busy = false; if (o.btn) o.btn.disabled = false; } });
+  }
+  if (o.btn && o.fileEl) {
+    o.btn.onclick = function () { o.fileEl.click(); };
+    o.fileEl.onchange = function () { handle(o.fileEl.files && o.fileEl.files[0]); o.fileEl.value = ""; };
+  }
+  if (o.removeBtn) o.removeBtn.onclick = clear;
+  return { handle: handle, clear: clear, setStatus: setStatus };
+}
+/* 拖图到目标元素上识别（迷你区/经验库文本框共用） */
+function bindOcrDrop(els, handle) {
+  els.forEach(function (elm) {
+    if (!elm) return;
+    elm.addEventListener("dragover", function (e) { e.preventDefault(); elm.classList.add("dragover"); });
+    elm.addEventListener("dragleave", function () { elm.classList.remove("dragover"); });
+    elm.addEventListener("drop", function (e) {
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f && /^image\//.test(f.type || "")) { e.preventDefault(); elm.classList.remove("dragover"); handle(f); }
+    });
+  });
+}
+/* 粘贴截图识别（guard 可选：如整页粘贴时表单须还在页面上） */
+function bindOcrPaste(target, handle, guard) {
+  target.addEventListener("paste", function (e) {
+    if (guard && !guard()) return;
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type && items[i].type.indexOf("image/") === 0) {
+        e.preventDefault(); handle(items[i].getAsFile()); return;
+      }
+    }
+  });
 }
 function ocrBlockHtml(faceId) {
   var id = faceId + "-ocr";
@@ -1544,9 +1613,7 @@ function applyOcrText(text, faceEl, catEl, hintEl, noteEl) {
     faceEl.value = p.face; if (p.cat) catEl.value = p.cat;
     if (hintEl && p.hint) hintEl.value = p.hint;
     saveDraft(faceEl.value, catEl.value, hintEl ? hintEl.value : "");
-    if (noteEl) noteEl.textContent = "已自动拆分填入：谜面「" + p.face + "」" +
-      (p.cat ? " · 谜目「" + p.cat + "」" : " · 谜目（空）") +
-      (p.hint ? " · 提示「" + p.hint + "」" : "") + "，请核对无误再作答。";
+    if (noteEl) noteEl.textContent = splitNoteText(p.face, p.cat, p.hint, true);
     return true;
   }
   var one = raw.replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").trim();
@@ -1559,52 +1626,34 @@ function applyOcrText(text, faceEl, catEl, hintEl, noteEl) {
   return false;
 }
 function bindImageOcr(faceId, catId, hintId) {
-  var faceEl = document.getElementById(faceId), catEl = document.getElementById(catId);
-  var hintEl = hintId ? document.getElementById(hintId) : null;
+  var faceEl = el(faceId), catEl = el(catId);
+  var hintEl = hintId ? el(hintId) : null;
   var id = faceId + "-ocr";
-  var drop = document.getElementById(id + "-drop"), btn = document.getElementById(id + "-btn");
-  var fileEl = document.getElementById(id + "-file"), status = document.getElementById(id + "-status");
-  var preview = document.getElementById(id + "-preview"), rawbox = document.getElementById(id + "-rawbox");
-  var rawEl = document.getElementById(id + "-raw"), applyBtn = document.getElementById(id + "-apply");
-  var removeBtn = document.getElementById(id + "-remove");
-  var noteEl = document.getElementById(faceId + "-paste-note");
+  var drop = el(id + "-drop"), btn = el(id + "-btn");
+  var fileEl = el(id + "-file"), status = el(id + "-status");
+  var preview = el(id + "-preview"), rawbox = el(id + "-rawbox");
+  var rawEl = el(id + "-raw"), applyBtn = el(id + "-apply");
+  var removeBtn = el(id + "-remove");
+  var noteEl = el(faceId + "-paste-note");
   if (!faceEl || !drop || !btn || !fileEl) return;
-  var busy = false, dragN = 0, seq = 0;
-  function setStatus(t) { if (status) status.textContent = t; }
-  function clearImage() {
-    seq++; busy = false; btn.disabled = false;
-    clearOcrPreview(preview);
-    if (rawEl) rawEl.value = "";
-    if (rawbox) { rawbox.hidden = true; rawbox.open = false; }
-    setStatus(""); fileEl.value = "";
-  }
-  drop._clearOcr = clearImage;
-  if (removeBtn) removeBtn.onclick = clearImage;
-  function handle(file) {
-    if (!file || busy) return;
-    var my = ++seq;
-    busy = true; btn.disabled = true;
-    if (preview) {
-      var img = preview.querySelector("img");
-      if (img) { if (img._url) URL.revokeObjectURL(img._url); img._url = URL.createObjectURL(file); img.src = img._url; }
-      preview.hidden = false;
-    }
-    recognizeImage(file, function (t) { if (my === seq) setStatus(t); }).then(function (r) {
-      if (my !== seq) return; /* 已移除图片：迟到结果不填栏 */
+  var runner = makeOcrRunner({ btn: btn, fileEl: fileEl, preview: preview, status: status,
+    removeBtn: removeBtn,
+    onClear: function () {
+      if (rawEl) rawEl.value = "";
+      if (rawbox) { rawbox.hidden = true; rawbox.open = false; }
+    },
+    onText: function (r) {
       if (rawEl) rawEl.value = r.text;
       if (rawbox) rawbox.hidden = false;
       var ok = applyOcrText(r.text, faceEl, catEl, hintEl, noteEl);
-      setStatus("识别完成（" + r.via + "）" + (ok ? "，已填入各栏，请核对。" : "，请核对下方原文。"));
-    }).catch(function (err) {
-      if (my !== seq) return;
-      setStatus("识别失败：" + String((err && err.message) || err));
-    }).then(function () { if (my === seq) { busy = false; btn.disabled = false; } });
-  }
-  btn.onclick = function () { fileEl.click(); };
-  fileEl.onchange = function () { handle(fileEl.files && fileEl.files[0]); fileEl.value = ""; };
+      return "识别完成（" + r.via + "）" + (ok ? "，已填入各栏，请核对。" : "，请核对下方原文。");
+    } });
+  drop._clearOcr = runner.clear;
   if (applyBtn) applyBtn.onclick = function () {
-    if (applyOcrText(rawEl.value, faceEl, catEl, hintEl, noteEl)) setStatus("已按修改后的原文重新填栏，请核对。");
+    if (applyOcrText(rawEl.value, faceEl, catEl, hintEl, noteEl))
+      runner.setStatus("已按修改后的原文重新填栏，请核对。");
   };
+  var dragN = 0;
   ["dragenter", "dragover"].forEach(function (ev) {
     drop.addEventListener(ev, function (e) { e.preventDefault(); dragN++; drop.classList.add("dragover"); });
   });
@@ -1616,23 +1665,13 @@ function bindImageOcr(faceId, catId, hintId) {
   });
   drop.addEventListener("drop", function (e) {
     var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (f) handle(f); else setStatus("拖进来的不是图片文件。");
+    if (f) runner.handle(f); else runner.setStatus("拖进来的不是图片文件。");
   });
   /* 整页粘贴截图（像聊天框）：表单还在页面上时才接管图片粘贴，文字粘贴不拦截 */
-  document.addEventListener("paste", function (e) {
-    if (!document.body.contains(faceEl)) return;
-    var items = (e.clipboardData && e.clipboardData.items) || [];
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].type && items[i].type.indexOf("image/") === 0) {
-        e.preventDefault(); handle(items[i].getAsFile()); return;
-      }
-    }
-  });
+  bindOcrPaste(document, runner.handle, function () { return document.body.contains(faceEl); });
 }
 
-/* 通用迷你图片识别：给任意文字表单加拖拽/粘贴/上传识别。
-   applyFn(text) 负责把识别文字填入对应框并返回提示语；targets 为可拖图/粘图的目标框。
-   粘贴只在焦点位于本表单内时接管，避免多表单（如思考复盘多条记录）互相抢图。 */
+/* 通用迷你图片识别：给任意文字表单加拖拽/粘贴/上传识别。 */
 var _ocrMiniSeq = 0;
 function ocrMiniHtml(label) {
   var uid = "ocrmini" + (++_ocrMiniSeq);
@@ -1646,57 +1685,18 @@ function ocrMiniHtml(label) {
 }
 function bindOcrMini(container, applyFn, targets) {
   if (!container) return;
-  var zone = container.querySelector(".ocr-mini");
+  var zone = qs(container, ".ocr-mini");
   if (!zone) return;
-  var btn = zone.querySelector("[data-ocr-btn]"), fileEl = zone.querySelector("[data-ocr-file]");
-  var status = zone.querySelector("[data-ocr-status]"), preview = zone.querySelector("[data-ocr-preview]");
-  var removeBtn = zone.querySelector("[data-ocr-remove]");
-  var busy = false, seq = 0;
-  function setStatus(t) { if (status) status.textContent = t; }
-  function clearImage() {
-    seq++; busy = false; btn.disabled = false;
-    clearOcrPreview(preview); setStatus(""); fileEl.value = "";
-  }
-  zone._clearOcr = clearImage;
-  if (removeBtn) removeBtn.onclick = clearImage;
-  function handle(file) {
-    if (!file || busy) return;
-    var my = ++seq;
-    busy = true; btn.disabled = true;
-    if (preview) {
-      var img = preview.querySelector("img");
-      if (img) { if (img._url) URL.revokeObjectURL(img._url); img._url = URL.createObjectURL(file); img.src = img._url; }
-      preview.hidden = false;
-    }
-    recognizeImage(file, function (t) { if (my === seq) setStatus(t); }).then(function (r) {
-      if (my !== seq) return; /* 已移除图片：迟到结果不填栏 */
-      var msg = applyFn(r.text) || "已填入，请核对。";
-      setStatus("识别完成（" + r.via + "）：" + msg);
-    }).catch(function (err) {
-      if (my !== seq) return;
-      setStatus("识别失败：" + String((err && err.message) || err));
-    }).then(function () { if (my === seq) { busy = false; btn.disabled = false; } });
-  }
-  btn.onclick = function () { fileEl.click(); };
-  fileEl.onchange = function () { handle(fileEl.files && fileEl.files[0]); fileEl.value = ""; };
-  var dropEls = [zone].concat(targets || []);
-  dropEls.forEach(function (el) {
-    if (!el) return;
-    el.addEventListener("dragover", function (e) { e.preventDefault(); el.classList.add("dragover"); });
-    el.addEventListener("dragleave", function () { el.classList.remove("dragover"); });
-    el.addEventListener("drop", function (e) {
-      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f && /^image\//.test(f.type || "")) { e.preventDefault(); el.classList.remove("dragover"); handle(f); }
-    });
-  });
-  container.addEventListener("paste", function (e) {
-    var items = (e.clipboardData && e.clipboardData.items) || [];
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].type && items[i].type.indexOf("image/") === 0) {
-        e.preventDefault(); handle(items[i].getAsFile()); return;
-      }
-    }
-  });
+  var runner = makeOcrRunner({
+    btn: qs(zone, "[data-ocr-btn]"), fileEl: qs(zone, "[data-ocr-file]"),
+    status: qs(zone, "[data-ocr-status]"), preview: qs(zone, "[data-ocr-preview]"),
+    removeBtn: qs(zone, "[data-ocr-remove]"),
+    onText: function (r) {
+      return "识别完成（" + r.via + "）：" + (applyFn(r.text) || "已填入，请核对。");
+    } });
+  zone._clearOcr = runner.clear;
+  bindOcrDrop([zone].concat(targets || []), runner.handle);
+  bindOcrPaste(container, runner.handle);
 }
 /* 识别文字填「正解+解析」两框：整段带标签自动拆；无标签短文本填正解、长文本填解析 */
 function applyOcrCorrect(text, ansEl, noteEl) {
@@ -1763,21 +1763,21 @@ function card(href, t, p) {
 return '<a class="card" href="' + href + '"><h3>' + t + "</h3><p>" + p + "</p></a>";
 }
 bindPasteSplit("hface", "hcat", "hhint"); bindDraft("hface", "hcat", "hhint"); bindImageOcr("hface", "hcat", "hhint");
-document.getElementById("homeSearch").onsubmit = function (e) {
+el("homeSearch").onsubmit = function (e) {
 e.preventDefault();
-var p = parseQuery(document.getElementById("hface").value, document.getElementById("hcat").value);
-var hh = document.getElementById("hhint").value.trim(); saveDraft(p.face, p.cat, hh);
+var p = parseQuery(el("hface").value, el("hcat").value);
+var hh = val("hhint"); saveDraft(p.face, p.cat, hh);
 location.hash = "#/solve" + (p.face? "?q=" + encodeURIComponent(p.face) +
 (p.cat? "&cat=" + encodeURIComponent(p.cat): "") +
 (hh? "&hint=" + encodeURIComponent(hh): ""): "");
 };
 loadMeta().then(function (meta) {
-var set = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v.toLocaleString("zh-CN");};
+var set = function (id, v) { var elm = el(id); if (elm) elm.textContent = v.toLocaleString("zh-CN");};
 set("statRiddles", meta.counts.riddles); set("statXiehouyu", meta.counts.xiehouyu); set("statHanzi", meta.counts.hanzi);
 }).catch(function () {});
 loadLearning().then(function () {
-var el = document.getElementById("statLearn");
-if (el) el.textContent = learnModel().items.length.toLocaleString("zh-CN");
+var elm = el("statLearn");
+if (elm) elm.textContent = learnModel().items.length.toLocaleString("zh-CN");
 }).catch(function () {});
 }
 
@@ -1808,11 +1808,11 @@ solveFormHtml("face", "cat", parsed.face, parsed.cat, "hint", initHint) + "</for
 bindSaved(app);
 var runSeq = 0;
 function run() {
-var p = parseQuery(document.getElementById("face").value, document.getElementById("cat").value);
-p.hint = document.getElementById("hint").value.trim(); saveDraft(p.face, p.cat, p.hint);
-document.getElementById("face").value = p.face;
-document.getElementById("cat").value = p.cat;
-var out = document.getElementById("solveOut");
+var p = parseQuery(el("face").value, el("cat").value);
+p.hint = val("hint"); saveDraft(p.face, p.cat, p.hint);
+el("face").value = p.face;
+el("cat").value = p.cat;
+var out = el("solveOut");
 if (!p.face) { out.innerHTML = '<div class="notice">先输入谜面。也可以去<a href="#/bank">题库</a>浏览，或在<a href="#/methods">方法库</a>查方法。</div>'; return;}
 var seq = ++runSeq;
 out.innerHTML = '<div class="notice">正在加载大题库分片并检索（字谜/歇后语/汉字库/对应表）…</div>';
@@ -1943,7 +1943,7 @@ var circled = ["①","②","③","④","⑤","⑥","⑦"]; var secNo = 0;
 secOrder.forEach(function (sec) { if (sec) html += sec.replace("<h2>", "<h2>" + circled[secNo++] + " "); });
 out.innerHTML = html;
 bindReveal(out);
-var btn = document.getElementById("aiSolveBtn");
+var btn = el("aiSolveBtn");
 if (btn) btn.onclick = function () {
 aiSolve(p, { recs: recs, sims: sims, corr: corr, signals: signals, hz: hz, extra: extra,
   learned: learnedSims, parts: partHits, rules: hint.rules.filter(function (r) { return r.share >= 0.15; }),
@@ -1956,17 +1956,16 @@ out.innerHTML = '<div class="notice">大题库加载失败：' + esc(err.message
 });
 }
 bindPasteSplit("face", "cat", "hint"); bindDraft("face", "cat", "hint"); bindImageOcr("face", "cat", "hint");
-document.getElementById("solveForm").onsubmit = function (e) { e.preventDefault(); run();};
+el("solveForm").onsubmit = function (e) { e.preventDefault(); run();};
 if (parsed.face) run();
 }
 function aiSolve(p, ctx, btn) {
-var cfg = llmCfg(), out = document.getElementById("aiSolveOut");
+var cfg = llmCfg(), out = el("aiSolveOut");
 btn.disabled = true; var btnTxt = btn.textContent; btn.textContent = "🏮 点灯作答中…";
 out.innerHTML = '<div class="notice lantern-loading"><span class="flame">🏮</span><span>正在调用你的模型（' + esc(cfg.model) +
 "），流式输出边生成边显示；推理型模型思考阶段可能较久。</span></div>" +
 '<pre class="streambox" id="aiStream" hidden></pre>';
-/* v2.10.0 上下文精简：去重（已学⊂相似只留一份）、限量（部件14→6、信号+对应表合计≤4、
-   汉字候选5+8→3+5）、删线索规律段（与方法理由重复）、空板块不输出。满额约4949→约2400字。 */
+/* v2.10.0 上下文精简：去重（已学⊂相似只留一份）、限量（部件14→6、信号+对应表合计≤4、 */
 var methodCtx = ctx.recs.slice(0, 3).map(function (r) {
 var u = unitById[r.id];
 return "- " + u.title + "（" + r.reasons.slice(0, 2).join("；") + "）" +
@@ -2027,8 +2026,7 @@ callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user
 .then(function (r) {
 var errs = validateRiddle({ face: p.face, answer: r.answer, category: p.cat})
   .concat(validateAnalysis(p.face, p.cat, r));
-var conf = r.confidence == null ? "未给出" :
-  (typeof r.confidence === "number" ? Math.round(r.confidence * 100) + "%" : String(r.confidence));
+var conf = confText(r);
 var methods = r.methods || r.methodChain || [];
 var steps = Array.isArray(r.steps) ? r.steps : [];
 var val = r.validation || {};
@@ -2048,21 +2046,19 @@ out.innerHTML =
 '</div><div class="face">谜底：' + esc(r.answer || "（空）") + "</div>" +
 "<p><b>谜格：</b>" + esc(r.grid || "无格") +
 "　<b>方法（主+辅）：</b>" + esc(methods.join(" + ") || "未给出") + "</p>" +
-(steps.length ? "<table><tr><th>谜面分段</th><th>操作</th><th>部件/笔画级说明</th><th>中间结果</th></tr>" +
-  steps.map(function (st) {
-    return "<tr><td>" + esc(st.segment || "") + "</td><td>" + esc(st.operation || "") +
-      "</td><td>" + esc(st.detail || "") + "</td><td>" + esc(st.result || "") + "</td></tr>";
-  }).join("") + "</table>" : "<p><b>逐段扣合：</b>" + esc(r.explain || "未给出") + "</p>") +
+(steps.length ? stepsTableHtml(steps, "部件/笔画级说明")
+  : "<p><b>逐段扣合：</b>" + esc(r.explain || "未给出") + "</p>") +
 "<p><b>重组验证：</b>" + esc(r.reassembly || "未给出") + "</p>" +
 "<p><b>校验：</b>" + esc(r.check || val["别解支点"] || r.alternativeReading || "未给出") + "</p>" +
 ((r.notes || r.doubt) ? "<p><b>存疑/备注：</b>" + esc(r.notes || r.doubt) + "</p>" : "") +
 '<div class="btnrow"><button class="btn" id="saveAi">收藏本次作答</button>' +
 '<button class="btn plain" id="verdictOk">✓ 这条对，收进题库并学习</button>' +
 '<button class="btn plain" id="markWrong">✗ 答错了，告诉它正确答案</button>' +
-'<a class="btn plain" href="#/think" style="text-decoration:none">🧠 本次思考已记录 · 去复盘</a></div>' +
+ '<button class="btn plain" id="exportThinkMd">导出本次思考 MD</button>' +
+'<a class="btn plain" href="#/think" style="text-decoration:none">🧠 去思考复盘</a></div>' +
 '<div id="correctBox"></div>' +
 '<div id="followBox"><h3>继续追问</h3>' +
-'<p class="meta">作答有问题就指出问题让它修正：只给了谜底、解析某步不对、谜目没验证等。历轮追问与修正都保留，满意后一键存经验库；仍答错点上方「✗ 答错了」走二次反思（以最新修正版为准）。</p>' +
+ '<p class="meta">答对了可直接点下方「✓ 答对了，存进经验库」，不必先追问。作答有问题就指出问题让它修正：只给了谜底、解析某步不对、谜目没验证等。历轮追问与修正都保留，修正满意后同样可存（以最新版为准）；仍答错点上方「✗ 答错了」走二次反思。</p>' +
 '<div id="followRounds"></div>' +
 '<div class="btnrow" style="margin:8px 0">' +
 '<button class="btn plain small followChip" type="button" data-q="你只给了谜底，没有逐段扣合解析。请补全逐字解析、组合过程和谜目验证。">只给了谜底，补解析</button>' +
@@ -2072,7 +2068,7 @@ out.innerHTML =
 '<textarea id="followQ" rows="3" placeholder="例：第二段扣合不对，『东去』应该取左边部件，请重做并补谜目验证" aria-label="追问"></textarea></div>' +
 ocrMiniHtml("问题截图拖进来、点进追问框粘贴截图、或点按钮上传，识别文字填入追问框。") +
 '<div class="btnrow" style="margin:8px 0 0"><button class="btn" id="followSend">发送追问，让它修正</button>' +
-'<button class="btn plain" id="followSave" disabled>✓ 修正满意，存进经验库</button></div>' +
+ '<button class="btn plain" id="followSave">✓ 答对了，存进经验库</button></div>' +
 '<div class="feedback" id="followFb"></div></div>' +
 '<div class="feedback" id="saveFb"></div></div>';
 /* 先留一条解题记录（判定未定），✓/✗ 再补写结论 */
@@ -2081,31 +2077,46 @@ var rec = solveLogAdd({ face: p.face, cat: p.cat, answer: r.answer, methods: met
 /* 当前最新版作答：追问修正后更新，收藏/✓/✗二次反思都以最新版为准 */
 var cur = { r: r, methods: methods, errs: errs };
 var followRounds = [];
-document.getElementById("saveAi").onclick = function () {
+/* 本次思考记录定位：导出 MD 时按 id 取智能作答/追问修正/二次反思记录 */
+var mainThink = thinkLoad().filter(function (x) {
+  return x.kind === "智能作答" && norm(x.face) === norm(p.face); })[0];
+var mainThinkId = mainThink ? mainThink.id : "";
+var followThinkIds = [], reflectThinkId = "", lastRefl = null;
+el("exportThinkMd").onclick = function () {
+  downloadMD(thinkFileName(mainThink ? mainThink.modelKey : "本次作答", "本次思考"),
+    buildSolveThinkMD({ p: p, mainId: mainThinkId, followIds: followThinkIds,
+      reflectId: reflectThinkId, rounds: followRounds, refl: lastRefl }));
+  setFb(el("saveFb"), "ok", "已导出本次思考 MD（含题目、它答、思考过程、追问历轮与二次反思）。");
+};
+/* 存进经验库（作答完成即可存，不强制追问；追问修正后以最新版 cur 为准） */
+function saveCurToBank(fb) {
+  solveLogVerdict(rec.id, "right");
+  var res = learnAdd([{ face: p.face, cat: p.cat, answer: cur.r.answer,
+    explain: analysisText(cur.r) || cur.r.explain ||
+      (followRounds.length ? "（追问修正后用户确认正确）" : "（用户确认作答正确，未补充解析）"),
+    methods: cur.methods.map(methodIdOf).filter(Boolean),
+    source: followRounds.length ? "追问修正·用户确认" : "AI作答·用户确认" }], "verdict", true);
+  fb.className = "feedback show ok";
+  fb.innerHTML = "已记入解题记录（答对）。" + (res.added.length
+    ? "题目与解析已存进「<a href=\"#/learn\">我的题库</a>」，之后的同类题会调用这条经验。"
+    : "题库中已有同面同目的条目：" + esc(res.skipped.join("；")));
+  refreshSaved();
+  return res;
+}
+el("saveAi").onclick = function () {
 saveAnswer({ face: p.face, cat: p.cat, answer: cur.r.answer,
 explain: analysisText(cur.r) || cur.r.explain || "",
 methodChain: cur.methods, alternativeReading: (cur.r.validation || {})["别解支点"] || "",
 source: "ai", correct: null, note: cur.errs.length? "校验存疑：" + cur.errs.join("；"): ""});
-var fb = document.getElementById("saveFb");
-fb.className = "feedback show ok"; fb.textContent = "已收藏到本机（下方收藏列表可导出 JSON）。";
+var fb = el("saveFb");
+setFb(fb, "ok", "已收藏到本机（下方收藏列表可导出 JSON）。");
 refreshSaved();
 };
 /* ✓ 判定答对：记入解题记录，并把题+解析存进我的题库（之后解题直接调用） */
-document.getElementById("verdictOk").onclick = function () {
-solveLogVerdict(rec.id, "right");
-var res = learnAdd([{ face: p.face, cat: p.cat, answer: cur.r.answer,
-  explain: analysisText(cur.r) || "（用户确认作答正确，未补充解析）",
-  methods: cur.methods.map(methodIdOf).filter(Boolean), source: followRounds.length ? "追问修正·用户确认" : "AI作答·用户确认" }], "verdict", true);
-var fb = document.getElementById("saveFb");
-fb.className = "feedback show ok";
-fb.innerHTML = "已记入解题记录（答对）。" + (res.added.length
-  ? "题目与解析已存进「<a href=\"#/learn\">我的题库</a>」，之后的同类题会调用这条经验。"
-  : "题库中已有同面同目的条目：" + esc(res.skipped.join("；")));
-refreshSaved();
-};
+el("verdictOk").onclick = function () { saveCurToBank(el("saveFb")); };
 /* ✗ 答错了：填正解+解析（可粘贴整段自动识别），同一模型二次反思总结规律存经验库 */
-document.getElementById("markWrong").onclick = function () {
-document.getElementById("correctBox").innerHTML =
+el("markWrong").onclick = function () {
+el("correctBox").innerHTML =
 '<div class="solve-field"><label for="correctAns">正确谜底</label>' +
 '<input type="text" id="correctAns" placeholder="正确答案" autocomplete="off" aria-label="正确谜底"></div>' +
 '<div class="solve-field"><label for="correctNote">解析（可选：只填正确答案也可以，模型会按正解反推扣合，推不通标疑点；也可粘贴整段「谜底：… 解析：…」自动识别）</label>' +
@@ -2115,34 +2126,27 @@ ocrMiniHtml("正解/解析截图拖进来、点进上面输入框粘贴截图、
 '<div class="btnrow" style="margin:8px 0 0"><button class="btn" id="saveCorrect">告诉它并二次反思</button>' +
 '<button class="btn plain" id="saveCorrectOnly">只存正解，不反思</button></div>' +
 '<div id="reflectOut"></div><div class="feedback" id="correctFb"></div>';
-/* 粘贴整段自动识别谜底/解析（复用 parseEntry），只在带标签时拦截 */
-["correctAns", "correctNote"].forEach(function (id) {
-  document.getElementById(id).addEventListener("paste", function (e) {
-    var text = (e.clipboardData || window.clipboardData).getData("text");
-    if (!/(谜底|答案|解析|谜法|扣合)\s*[：:]/.test(text)) return;
-    var parsed = parseEntry(text);
-    if (!parsed.answer && !parsed.explain) return;
-    e.preventDefault();
-    if (parsed.answer) document.getElementById("correctAns").value = parsed.answer;
-    if (parsed.explain) document.getElementById("correctNote").value = parsed.explain;
-    var fb0 = document.getElementById("correctFb");
-    fb0.className = "feedback show ok";
-    fb0.textContent = "已自动识别填入：谜底「" + (parsed.answer || "未识别") + "」· 解析 " +
-      (parsed.explain ? parsed.explain.length + " 字" : "未识别") + "，请核对。";
-  });
+bindEntryPaste(["correctAns", "correctNote"].map(function (id) {
+  return el(id); }), function (parsed) {
+  if (parsed.answer) el("correctAns").value = parsed.answer;
+  if (parsed.explain) el("correctNote").value = parsed.explain;
+  var fb0 = el("correctFb");
+  fb0.className = "feedback show ok";
+  fb0.textContent = "已自动识别填入：谜底「" + (parsed.answer || "未识别") + "」· 解析 " +
+    (parsed.explain ? parsed.explain.length + " 字" : "未识别") + "，请核对。";
 });
-bindOcrMini(document.getElementById("correctBox"), function (text) {
-  return applyOcrCorrect(text, document.getElementById("correctAns"), document.getElementById("correctNote"));
-}, [document.getElementById("correctAns"), document.getElementById("correctNote")]);
+bindOcrMini(el("correctBox"), function (text) {
+  return applyOcrCorrect(text, el("correctAns"), el("correctNote"));
+}, [el("correctAns"), el("correctNote")]);
 function submitCorrect(doReflect) {
-var ans = document.getElementById("correctAns").value.trim();
-var exp = document.getElementById("correctNote").value.trim();
-var toBank = document.getElementById("correctToBank").checked;
-var fb2 = document.getElementById("correctFb");
+var ans = val("correctAns");
+var exp = val("correctNote");
+var toBank = el("correctToBank").checked;
+var fb2 = el("correctFb");
 var draft = { face: p.face, cat: p.cat, answer: ans, explain: exp };
 var v = validateLearnEntry(draft);
 if (v.errors.length) {
-  fb2.className = "feedback show bad"; fb2.textContent = "先修正：" + v.errors.join("；");
+  setFb(fb2, "bad", "先修正：" + v.errors.join("；"));
   return;
 }
 solveLogVerdict(rec.id, "wrong", { tags: (errs || []).concat(["用户判定错误"]), corrected: ans });
@@ -2172,22 +2176,25 @@ var thinkRec = thinkLoad().filter(function (x) {
   return (x.kind === "智能作答" || x.kind === "追问修正") && norm(x.face) === norm(p.face);
 })[0];
 var wrongSummary = (thinkRec && thinkRec.reasoning)
-  ? thinkRec.reasoning.slice(0, 600) + (thinkRec.reasoning.length > 900
-      ? " …… " + thinkRec.reasoning.slice(-300) : "")
+  ? reasoningSummary(thinkRec.reasoning)
   : (analysisText(cur.r) || cur.r.explain || "（无解析）") +
     (cur.methods.length ? "；自报方法：" + cur.methods.join("、") : "");
-var btnR = document.getElementById("saveCorrect");
+var btnR = el("saveCorrect");
 btnR.disabled = true; var btnRTxt = btnR.textContent; btnR.textContent = "🏮 反思中…";
-var rout = document.getElementById("reflectOut");
+var rout = el("reflectOut");
 rout.innerHTML = '<div class="notice lantern-loading"><span class="flame">🏮</span><span>已把正解告诉 ' +
   esc(cfg2.model) + '，正在二次反思错因与规律…</span></div>' +
   '<pre class="streambox" id="reflectStream" hidden></pre>';
-fb2.className = "feedback"; fb2.textContent = "";
+setFb(fb2, "");
 runReflect({ cfg: cfg2, p: p, wrongAnswer: cur.r.answer, wrongSummary: wrongSummary,
   ans: ans, exp: exp, onDelta: streamRender("reflectStream"),
   thinkId: thinkRec ? thinkRec.id : "" })
 .then(function (out) {
   var refl = out.refl, modelKey = out.modelKey;
+  lastRefl = refl;
+  var rThink = thinkLoad().filter(function (x) {
+    return x.kind === "二次反思" && norm(x.face) === norm(p.face); })[0];
+  if (rThink) reflectThinkId = rThink.id;
   if (toBank && !exp) {
     var res2 = learnAdd([{ face: p.face, cat: p.cat, answer: ans,
       explain: refl.derivedExplain || "", source: "用户纠错·只给正解" }], "verdict", true);
@@ -2208,26 +2215,26 @@ runReflect({ cfg: cfg2, p: p, wrongAnswer: cur.r.answer, wrongSummary: wrongSumm
 })
 .then(function () { btnR.disabled = false; btnR.textContent = btnRTxt; });
 }
-document.getElementById("saveCorrect").onclick = function () { submitCorrect(true); };
-document.getElementById("saveCorrectOnly").onclick = function () { submitCorrect(false); };
+el("saveCorrect").onclick = function () { submitCorrect(true); };
+el("saveCorrectOnly").onclick = function () { submitCorrect(false); };
 };
 /* 继续追问：多轮对话式，历轮保留；每轮同一模型修正补全，进思考记录（追问修正） */
-document.querySelectorAll(".followChip").forEach(function (chip) {
+qsa(document, ".followChip").forEach(function (chip) {
   chip.onclick = function () {
-    var qEl = document.getElementById("followQ");
+    var qEl = el("followQ");
     qEl.value = chip.getAttribute("data-q") || "";
     qEl.focus();
   };
 });
-bindOcrMini(document.getElementById("followBox"), function (text) {
+bindOcrMini(el("followBox"), function (text) {
   var t = String(text || "").trim();
   if (!t) return "没识别出文字，换一张清晰点的图试试。";
-  document.getElementById("followQ").value = t;
+  el("followQ").value = t;
   return "已把识别文字填入追问框，请核对后发送。";
-}, [document.getElementById("followQ")]);
-document.getElementById("followSend").onclick = function () {
-  var qEl = document.getElementById("followQ"), question = qEl.value.trim();
-  var fbF = document.getElementById("followFb");
+}, [el("followQ")]);
+el("followSend").onclick = function () {
+  var qEl = el("followQ"), question = qEl.value.trim();
+  var fbF = el("followFb");
   if (!question) {
     fbF.className = "feedback show bad";
     fbF.textContent = "先写追问：指出哪里有问题（只给谜底/解析不对/谜目没验证等），或点上方快捷追问。";
@@ -2239,9 +2246,9 @@ document.getElementById("followSend").onclick = function () {
     fbF.textContent = "未接入模型，无法追问修正；去模型设置填 Key 后再点。";
     return;
   }
-  var sendBtn = document.getElementById("followSend");
+  var sendBtn = el("followSend");
   sendBtn.disabled = true; var sendTxt = sendBtn.textContent; sendBtn.textContent = "🏮 修正中…";
-  var roundsEl = document.getElementById("followRounds");
+  var roundsEl = el("followRounds");
   var roundNo = followRounds.length + 1;
   var slot = document.createElement("div");
   slot.innerHTML = '<div class="notice"><b>第 ' + roundNo + " 轮追问：</b>" + esc(question) + "</div>" +
@@ -2249,7 +2256,7 @@ document.getElementById("followSend").onclick = function () {
     esc(cfgF.model) + '，正在修正补全…</span></div>' +
     '<pre class="streambox" id="followStream' + roundNo + '" hidden></pre>';
   roundsEl.appendChild(slot);
-  fbF.className = "feedback"; fbF.textContent = "";
+  setFb(fbF, "");
   callLLMJSON(cfgF, followMessages(p, r, followRounds, question), 3000,
     streamRender("followStream" + roundNo),
     { requireSteps: true, face: p.face, cat: p.cat, hint: p.hint,
@@ -2260,10 +2267,14 @@ document.getElementById("followSend").onclick = function () {
     var methods2 = r2.methods || r2.methodChain || [];
     followRounds.push({ q: question, r: r2 });
     cur = { r: r2, methods: methods2, errs: errs2 };
+    var fThink = thinkLoad().filter(function (x) {
+      return x.kind === "追问修正" && norm(x.face) === norm(p.face); })[0];
+    if (fThink && followThinkIds.indexOf(fThink.id) < 0) followThinkIds.push(fThink.id);
     slot.innerHTML = '<div class="notice"><b>第 ' + roundNo + " 轮追问：</b>" + esc(question) + "</div>" +
       followResultHtml(r2, errs2, roundNo);
     qEl.value = "";
-    document.getElementById("followSave").disabled = false;
+    el("followSave").disabled = false;
+    el("followSave").textContent = "✓ 修正满意，存进经验库";
     fbF.className = "feedback show ok";
     fbF.innerHTML = "第 " + roundNo + " 轮修正完成（思考已记录，类型：追问修正，见<a href=\"#/think\">思考复盘</a>）。" +
       "满意点「✓ 修正满意，存进经验库」；还有问题继续追问；答错点上方「✗ 答错了」二次反思。";
@@ -2275,21 +2286,8 @@ document.getElementById("followSend").onclick = function () {
   })
   .then(function () { sendBtn.disabled = false; sendBtn.textContent = sendTxt; });
 };
-/* 修正满意一键存经验库（最新修正版） */
-document.getElementById("followSave").onclick = function () {
-  var fbF = document.getElementById("followFb");
-  if (!followRounds.length) return;
-  solveLogVerdict(rec.id, "right");
-  var res = learnAdd([{ face: p.face, cat: p.cat, answer: cur.r.answer,
-    explain: analysisText(cur.r) || cur.r.explain || "（追问修正后用户确认正确）",
-    methods: cur.methods.map(methodIdOf).filter(Boolean),
-    source: "追问修正·用户确认" }], "verdict", true);
-  fbF.className = "feedback show ok";
-  fbF.innerHTML = res.added.length
-    ? "已存进「<a href=\"#/learn\">经验库</a>」，之后的同类题会调用这条修正经验。"
-    : "题库中已有同面同目的条目：" + esc(res.skipped.join("；"));
-  refreshSaved();
-};
+/* 存进经验库：作答完成即可点；追问修正后同样可存（最新版） */
+el("followSave").onclick = function () { saveCurToBank(el("followFb")); };
 
 })
 .catch(function (err) {
@@ -2314,19 +2312,17 @@ return "<tr><td><b>" + esc(x.face) + "</b></td><td>" + esc(x.cat || "") + "</td>
 "</div>";
 }
 function refreshSaved() {
-var box = document.getElementById("savedBox");
+var box = el("savedBox");
 if (box) { box.outerHTML = savedHtml(); bindSaved(app);}
 }
 function bindSaved(root) {
-var exp = root.querySelector("#exportSaved"), clr = root.querySelector("#clearSaved");
+var exp = qs(root, "#exportSaved"), clr = qs(root, "#clearSaved");
 if (exp) exp.onclick = function () {
-var blob = new Blob([JSON.stringify(savedList(), null, 2)], { type: "application/json"});
-var a = document.createElement("a");
-a.href = URL.createObjectURL(blob); a.download = "dengmi-saved.json"; a.click();
-setTimeout(function () { URL.revokeObjectURL(a.href);}, 2000);
+downloadBlob(new Blob([JSON.stringify(savedList(), null, 2)],
+  { type: "application/json" }), "dengmi-saved.json");
 };
 if (clr) clr.onclick = function () { store("dengmi_saved", []); refreshSaved();};
-root.querySelectorAll(".delSaved").forEach(function (b) {
+qsa(root, ".delSaved").forEach(function (b) {
 b.onclick = function () {
 var list = savedList(); list.splice(+b.getAttribute("data-i"), 1);
 store("dengmi_saved", list); refreshSaved();
@@ -2460,18 +2456,18 @@ function viewBank(qs) {
     '<button class="btn plain" type="button" id="showAll">显示本页谜底</button></form>' +
     '<div id="bankOut"><div class="notice">加载中…</div></div>' +
     '<div id="quizBox"></div>';
-  document.getElementById("bstatus").value = state.status;
-  bindOcrMini(document.getElementById("bf"), function (text) {
+  el("bstatus").value = state.status;
+  bindOcrMini(el("bf"), function (text) {
     var d = parseEntry(text);
     var kw = d.face || d.answer || String(text || "").split(/\n+/)[0].trim().slice(0, 40);
-    document.getElementById("bq").value = kw;
+    el("bq").value = kw;
     return "已填入关键词「" + kw + "」，点搜索查看。";
-  }, [document.getElementById("bq")]);
+  }, [el("bq")]);
   function syncFields() {
-    document.getElementById("srcField").style.display = state.tab === "riddles" ? "" : "none";
-    document.getElementById("statusField").style.display = state.tab === "example" ? "" : "none";
-    document.getElementById("mField").style.display = state.tab === "example" ? "" : "none";
-    app.querySelectorAll(".tab").forEach(function (b) {
+    el("srcField").style.display = state.tab === "riddles" ? "" : "none";
+    el("statusField").style.display = state.tab === "example" ? "" : "none";
+    el("mField").style.display = state.tab === "example" ? "" : "none";
+    qsa(app, ".tab").forEach(function (b) {
       b.classList.toggle("on", b.getAttribute("data-tab") === state.tab);
     });
   }
@@ -2485,7 +2481,7 @@ function viewBank(qs) {
       (state.page >= pages ? " disabled" : "") + ">下一页</button></div>";
   }
   function bindPager(total) {
-    var prev = document.getElementById("pgPrev"), next = document.getElementById("pgNext");
+    var prev = el("pgPrev"), next = el("pgNext");
     if (prev) prev.onclick = function () { state.page--; render(); };
     if (next) next.onclick = function () { state.page++; render(); };
   }
@@ -2493,9 +2489,9 @@ function viewBank(qs) {
   function render() {
     syncFields();
     var my = ++seq;
-    var out = document.getElementById("bankOut");
+    var out = el("bankOut");
     out.innerHTML = '<div class="notice">加载中…</div>';
-    document.getElementById("quizBox").innerHTML = "";
+    el("quizBox").innerHTML = "";
     var t0 = performance.now();
     function done(html, total) {
       if (my !== seq) return;
@@ -2656,7 +2652,7 @@ function viewBank(qs) {
       if (state.q && x.question.indexOf(state.q) < 0) return false;
       return true;
     });
-    var box = document.getElementById("quizBox");
+    var box = el("quizBox");
     box.innerHTML = "<h2>自检题（" + quiz.length + " 道）</h2>" +
       '<p class="meta">检验方法与规则掌握程度；答案默认隐藏。</p>' +
       (quiz.length ? "<table><tr><th>题目</th><th>选项</th><th>答案</th><th>关联单元</th></tr>" +
@@ -2669,38 +2665,38 @@ function viewBank(qs) {
         }).join("") + "</table>" : '<div class="notice">当前筛选下无自检题。</div>');
     bindReveal(box);
   }
-  app.querySelectorAll(".tab").forEach(function (b) {
+  qsa(app, ".tab").forEach(function (b) {
     b.onclick = function () {
       state.tab = b.getAttribute("data-tab"); state.page = 1;
       state.q = ""; state.src = ""; state.status = ""; state.m = "";
-      document.getElementById("bq").value = "";
-      document.getElementById("bsrc").value = "";
-      document.getElementById("bstatus").value = "";
-      document.getElementById("bm").value = "";
+      el("bq").value = "";
+      el("bsrc").value = "";
+      el("bstatus").value = "";
+      el("bm").value = "";
       render();
     };
   });
-  document.getElementById("bf").onsubmit = function (e) {
+  el("bf").onsubmit = function (e) {
     e.preventDefault();
-    state.q = document.getElementById("bq").value.trim();
-    state.src = document.getElementById("bsrc").value;
-    state.status = document.getElementById("bstatus").value;
-    state.m = document.getElementById("bm").value;
+    state.q = val("bq");
+    state.src = el("bsrc").value;
+    state.status = el("bstatus").value;
+    state.m = el("bm").value;
     state.page = 1; render();
   };
-  document.getElementById("bclear").onclick = function () {
-    clearAllOcrIn(document.getElementById("bf")); /* 清空一并移除图片（v2.10.1） */
+  el("bclear").onclick = function () {
+    clearAllOcrIn(el("bf")); /* 清空一并移除图片（v2.10.1） */
     state.q = ""; state.src = ""; state.status = ""; state.m = "";
     state.cls = ""; state.diff = ""; state.cat = ""; state.page = 1;
-    document.getElementById("bq").value = "";
-    document.getElementById("bsrc").value = "";
-    document.getElementById("bstatus").value = "";
-    document.getElementById("bm").value = "";
+    el("bq").value = "";
+    el("bsrc").value = "";
+    el("bstatus").value = "";
+    el("bm").value = "";
     render();
   };
-  document.getElementById("showAll").onclick = function () {
-    app.querySelectorAll(".ans,.exp").forEach(function (el) { el.hidden = false; });
-    app.querySelectorAll(".reveal").forEach(function (b) { b.remove(); });
+  el("showAll").onclick = function () {
+    qsa(app, ".ans,.exp").forEach(function (elm) { elm.hidden = false; });
+    qsa(app, ".reveal").forEach(function (b) { b.remove(); });
   };
   render();
 }
@@ -2751,11 +2747,11 @@ function learnBackupPreview(raw) {
   var p = learnRestorePayload(raw);
   var inc = learnItemsOf(p.items, "mine");
   var local = {};
-  learnLocal().items.forEach(function (x) { local[norm(x.face) + "|" + norm(x.cat)] = x; });
+  learnLocal().items.forEach(function (x) { local[faceKey(x.face, x.cat)] = x; });
   var out = { total: inc.length, added: 0, conflict: 0, same: 0,
     log: p.log.length, enabled: p.settings.enabled, conflicts: [] };
   inc.forEach(function (x) {
-    var k = norm(x.face) + "|" + norm(x.cat), cur = local[k];
+    var k = faceKey(x.face, x.cat), cur = local[k];
     if (!cur) { out.added++; return; }
     if (norm(cur.answer) === norm(x.answer) && String(cur.explain || "") === String(x.explain || "")) out.same++;
     else {
@@ -2770,7 +2766,7 @@ function learnRestore(raw, mode) {
   var p = learnRestorePayload(raw);
   var inc = learnItemsOf(p.items, "mine").map(function (x) {
     return {
-      id: "u" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36),
+      id: uid("u"),
       face: x.face, cat: x.cat, answer: x.answer, explain: x.explain, note: x.note || "",
       methods: x.methods, methodNames: x.methods.map(methodName),
       source: x.source || "个人备份", at: x.at || new Date().toISOString().slice(0, 10)
@@ -2783,8 +2779,8 @@ function learnRestore(raw, mode) {
     st.reflections = (p.reflections || []).slice(0, 200);
   } else {
     var byKey = {};
-    st.items.forEach(function (x) { byKey[norm(x.face) + "|" + norm(x.cat)] = x; });
-    inc.forEach(function (x) { byKey[norm(x.face) + "|" + norm(x.cat)] = x; });
+    st.items.forEach(function (x) { byKey[faceKey(x.face, x.cat)] = x; });
+    inc.forEach(function (x) { byKey[faceKey(x.face, x.cat)] = x; });
     st.items = Object.keys(byKey).map(function (k) { return byKey[k]; });
     var logById = {};
     st.log.concat(p.log).forEach(function (r) {
@@ -2813,20 +2809,11 @@ function learnRestore(raw, mode) {
 }
 function learnFlash(kind, html) { return '<div class="feedback show ' + kind + '">' + html + "</div>"; }
 function downloadJson(obj, name) {
-  var blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
-  var a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
-  setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  downloadBlob(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }), name);
 }
 function learnStepsHtml(item) {
   if (!item.steps || !item.steps.length) return "";
-  return "<table><tr><th>谜面分段</th><th>操作</th><th>原文片段</th><th>所得</th></tr>" +
-    item.steps.map(function (st) {
-      return "<tr><td>" + esc(st.segment || "—") + "</td><td>" + esc(st.operation || "—") +
-        "</td><td>" + esc(st.detail || "") + "</td><td>" + esc(st.result || "") + "</td></tr>";
-    }).join("") + "</table>";
+  return stepsTableHtml(item.steps, "原文片段", "所得", true);
 }
 function viewLearn() {
   setTitle("经验库"); navOn("learn");
@@ -2995,15 +2982,15 @@ function viewLearn() {
       "已计入当前策略：" + esc(learnModel().strategy) + "，下次解题即生效。");
     refresh();
   }
-  document.getElementById("learnForm").onsubmit = function (e) {
+  el("learnForm").onsubmit = function (e) {
     e.preventDefault();
-    var draft = { face: document.getElementById("lfFace").value.trim(),
-      cat: document.getElementById("lfCat").value.trim(),
-      answer: document.getElementById("lfAns").value.trim(),
-      explain: document.getElementById("lfExp").value.trim(),
-      source: document.getElementById("lfSrc").value.trim() || "我的题库" };
+    var draft = { face: val("lfFace"),
+      cat: val("lfCat"),
+      answer: val("lfAns"),
+      explain: val("lfExp"),
+      source: val("lfSrc") || "我的题库" };
     var v = validateLearnEntry(draft);
-    var out = document.getElementById("learnOut");
+    var out = el("learnOut");
     if (v.errors.length) { out.innerHTML = learnFlash("bad", "先修正：" + esc(v.errors.join("；"))); return; }
     if (LEARN_EDIT >= 0) {
       var upd = learnUpdate(LEARN_EDIT, draft); LEARN_EDIT = -1;
@@ -3016,104 +3003,74 @@ function viewLearn() {
     if (!res.added.length) { out.innerHTML = learnFlash("bad", esc(res.skipped.join("；"))); return; }
     report(draft, res, v.warnings.length ? "提示：" + esc(v.warnings.join("；")) : "");
   };
-  document.getElementById("learnParseBtn").onclick = function () {
-    var raw = document.getElementById("learnPaste").value.trim();
-    var out = document.getElementById("learnOut");
+  el("learnParseBtn").onclick = function () {
+    var raw = val("learnPaste");
+    var out = el("learnOut");
     if (!raw) { out.innerHTML = learnFlash("bad", "先把谜题文本贴进来。"); return; }
     var draft = parseEntry(raw);
     if (!draft.face || !draft.answer) {
       /* AI 结果常只有谜底/谜法/解析、没写谜面：已识别的先填进上方表单，请用户补谜面确认，不乱填入库 */
-      document.getElementById("lfFace").value = draft.faceGuess || "";
-      document.getElementById("lfCat").value = draft.cat || "";
-      document.getElementById("lfAns").value = draft.answer || "";
-      document.getElementById("lfExp").value = draft.explain || "";
+      el("lfFace").value = draft.faceGuess || "";
+      el("lfCat").value = draft.cat || "";
+      el("lfAns").value = draft.answer || "";
+      el("lfExp").value = draft.explain || "";
       out.innerHTML = learnFlash("bad", (!draft.face
         ? "识别到谜底「" + esc(draft.answer || "?") + "」和解析，但文本里<b>没写谜面</b>，已填进上方表单" +
           (draft.faceGuess ? "，谜面按解析分段推测为「" + esc(draft.faceGuess) + "」，请核对" : "，请补填谜面") +
           "后点「入库并学习」。"
         : "没识别出谜底，已填进上方表单，请补全后点「入库并学习」。"));
-      document.getElementById("lfFace").focus();
+      el("lfFace").focus();
       return;
     }
     var v = validateLearnEntry(draft);
     if (v.errors.length) { out.innerHTML = learnFlash("bad", "先修正：" + esc(v.errors.join("；"))); return; }
     var res = learnAdd([draft], "manual");
     if (!res.added.length) { out.innerHTML = learnFlash("bad", esc(res.skipped.join("；"))); return; }
-    document.getElementById("lfFace").value = ""; document.getElementById("learnPaste").value = "";
+    el("lfFace").value = ""; el("learnPaste").value = "";
     report(draft, res, "自动识别结果：谜面「" + esc(draft.face) + "」谜目「" + esc(draft.cat || "未给") + "」。" +
       (v.warnings.length ? "提示：" + esc(v.warnings.join("；")) : ""));
   };
   (function () {
-    var ob = document.getElementById("learnOcrBtn"), of = document.getElementById("learnOcrFile");
-    var os = document.getElementById("learnOcrStatus"), ta = document.getElementById("learnPaste");
-    var preview = document.getElementById("learnOcrPreview");
-    var removeBtn = document.getElementById("learnOcrRemove");
+    var ob = el("learnOcrBtn"), of = el("learnOcrFile");
+    var os = el("learnOcrStatus"), ta = el("learnPaste");
+    var preview = el("learnOcrPreview");
     if (!ob || !of || !ta) return;
-    var busy = false, seq = 0;
-    var defaultStatus = os ? os.textContent : "";
-    function clearImage() {
-      seq++; busy = false; ob.disabled = false;
-      clearOcrPreview(preview);
-      if (os) os.textContent = defaultStatus;
-      of.value = "";
-    }
-    if (preview) preview._clearOcr = clearImage;
-    if (removeBtn) removeBtn.onclick = clearImage;
-    function handle(file) {
-      if (!file || busy) return; var my = ++seq; busy = true; ob.disabled = true;
-      if (preview) {
-        var img = preview.querySelector("img");
-        if (img) { if (img._url) URL.revokeObjectURL(img._url); img._url = URL.createObjectURL(file); img.src = img._url; }
-        preview.hidden = false;
-      }
-      recognizeImage(file, function (t) { if (os && my === seq) os.textContent = t; }).then(function (r) {
-        if (my !== seq) return; /* 已移除图片：迟到结果不填框 */
+    var runner = makeOcrRunner({ btn: ob, fileEl: of, preview: preview, status: os,
+      removeBtn: el("learnOcrRemove"),
+      clearStatus: os ? os.textContent : "",
+      onText: function (r) {
         ta.value = r.text;
-        if (os) os.textContent = "识别完成（" + r.via + "），已填入文本框，核对后点「识别并入库」。";
-      }).catch(function (err) {
-        if (my !== seq) return;
-        if (os) os.textContent = "识别失败：" + String((err && err.message) || err);
-      }).then(function () { if (my === seq) { busy = false; ob.disabled = false; } });
-    }
-    ob.onclick = function () { of.click(); };
-    of.onchange = function () { handle(of.files && of.files[0]); of.value = ""; };
-    ta.addEventListener("dragover", function (e) { e.preventDefault(); ta.classList.add("dragover"); });
-    ta.addEventListener("dragleave", function () { ta.classList.remove("dragover"); });
-    ta.addEventListener("drop", function (e) {
-      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f && /^image\//.test(f.type || "")) { e.preventDefault(); ta.classList.remove("dragover"); handle(f); }
-    });
-    ta.addEventListener("paste", function (e) {
-      var items = (e.clipboardData && e.clipboardData.items) || [];
-      for (var i = 0; i < items.length; i++)
-        if (items[i].type && items[i].type.indexOf("image/") === 0) { e.preventDefault(); handle(items[i].getAsFile()); return; }
-    });
+        return "识别完成（" + r.via + "），已填入文本框，核对后点「识别并入库」。";
+      } });
+    if (preview) preview._clearOcr = runner.clear;
+    bindOcrDrop([ta], runner.handle);
+    bindOcrPaste(ta, runner.handle);
   })();
-  bindOcrMini(document.getElementById("learnForm"), function (text) {
+  bindOcrMini(el("learnForm"), function (text) {
     var d = parseEntry(text), filled = [];
-    if (d.face) { document.getElementById("lfFace").value = d.face; filled.push("谜面"); }
-    if (d.cat) { document.getElementById("lfCat").value = d.cat; filled.push("谜目"); }
-    if (d.answer) { document.getElementById("lfAns").value = d.answer; filled.push("谜底"); }
-    if (d.explain) { document.getElementById("lfExp").value = d.explain; filled.push("解析"); }
-    if (d.source) { document.getElementById("lfSrc").value = d.source; filled.push("来源"); }
+    if (d.face) { el("lfFace").value = d.face; filled.push("谜面"); }
+    if (d.cat) { el("lfCat").value = d.cat; filled.push("谜目"); }
+    if (d.answer) { el("lfAns").value = d.answer; filled.push("谜底"); }
+    if (d.explain) { el("lfExp").value = d.explain; filled.push("解析"); }
+    if (d.source) { el("lfSrc").value = d.source; filled.push("来源"); }
     if (!filled.length) {
       var one = String(text || "").replace(/\s*\n\s*/g, " ").trim();
-      if (one && one.length <= 60) { document.getElementById("lfFace").value = one; filled.push("谜面"); }
+      if (one && one.length <= 60) { el("lfFace").value = one; filled.push("谜面"); }
     }
     return filled.length ? "已填入：" + filled.join("、") + "，请核对后入库。"
       : "没拆出谜面/谜底，识别文字请改用下方粘贴区核对。";
-  }, ["lfFace", "lfCat", "lfAns", "lfExp", "lfSrc"].map(function (id) { return document.getElementById(id); }));
-  document.getElementById("learnImportBtn").onclick = function () { document.getElementById("learnFile").click(); };
-  document.getElementById("learnFile").onchange = function () {
+  }, ["lfFace", "lfCat", "lfAns", "lfExp", "lfSrc"].map(function (id) { return el(id); }));
+  el("learnImportBtn").onclick = function () { el("learnFile").click(); };
+  el("learnFile").onchange = function () {
     var f = this.files && this.files[0];
     if (!f) return;
     var r = new FileReader();
     r.onload = function () {
       var pack;
       try { pack = JSON.parse(String(r.result)); }
-      catch (err) { document.getElementById("learnOut").innerHTML = learnFlash("bad", "JSON 解析失败：" + esc(err.message)); return; }
+      catch (err) { el("learnOut").innerHTML = learnFlash("bad", "JSON 解析失败：" + esc(err.message)); return; }
       var items = Array.isArray(pack) ? pack : (pack.items || []);
-      if (!items.length) { document.getElementById("learnOut").innerHTML = learnFlash("bad", "文件里没有 items 数组。"); return; }
+      if (!items.length) { el("learnOut").innerHTML = learnFlash("bad", "文件里没有 items 数组。"); return; }
       var res = learnAdd(items, "import");
       LEARN_FLASH = learnFlash("ok", "经验包导入：新增 " + res.added.length + " 条" +
         (res.skipped.length ? "，跳过 " + res.skipped.length + " 条（" + esc(res.skipped.slice(0, 3).join("；")) + "）" : "") +
@@ -3122,7 +3079,7 @@ function viewLearn() {
     };
     r.readAsText(f);
   };
-  document.getElementById("learnExport").onclick = function () {
+  el("learnExport").onclick = function () {
     var pack = learnPack();
     downloadJson(pack, "dengmi-learning-pack.json");
     LEARN_FLASH = learnFlash("ok", "已导出经验包 " + pack.items.length + " 条。把它并入 <code>learn/corpus.json</code> 的 items，" +
@@ -3130,32 +3087,32 @@ function viewLearn() {
     refresh();
   };
   /* ---- 个人备份：导出 / 文件恢复 / 粘贴恢复（含合并、覆盖两种模式） ---- */
-  document.getElementById("learnBackupExport").onclick = function () {
+  el("learnBackupExport").onclick = function () {
     var b = learnBackup();
     downloadJson(b, "dengmi-learn-backup-" + new Date().toISOString().slice(0, 10) + ".json");
     LEARN_FLASH = learnFlash("ok", "已导出个人备份：题库 " + b.items.length + " 条、解题记录 " +
       b.log.length + " 条、学习开关。换设备时用「恢复备份文件 / 粘贴备份文本」导入即可。");
     refresh();
   };
-  document.getElementById("learnRestorePick").onclick = function () {
-    document.getElementById("learnRestoreFile").click();
+  el("learnRestorePick").onclick = function () {
+    el("learnRestoreFile").click();
   };
-  document.getElementById("learnRestoreFile").onchange = function () {
+  el("learnRestoreFile").onchange = function () {
     var f = this.files && this.files[0];
     if (!f) return;
     var r = new FileReader();
     r.onload = function () { showRestore(String(r.result)); };
     r.readAsText(f);
   };
-  document.getElementById("learnBackupPasteBtn").onclick = function () {
-    var box = document.getElementById("learnBackupPaste");
+  el("learnBackupPasteBtn").onclick = function () {
+    var box = el("learnBackupPaste");
     box.hidden = !box.hidden;
   };
-  document.getElementById("learnBackupPreviewBtn").onclick = function () {
-    showRestore(document.getElementById("learnBackupText").value.trim());
+  el("learnBackupPreviewBtn").onclick = function () {
+    showRestore(val("learnBackupText"));
   };
   function showRestore(raw) {
-    var box = document.getElementById("learnRestoreBox");
+    var box = el("learnRestoreBox");
     if (!raw) { box.innerHTML = learnFlash("bad", "先把备份 JSON 贴进来，或选择备份文件。"); return; }
     var payload, preview;
     try {
@@ -3182,8 +3139,8 @@ function viewLearn() {
       "覆盖：清空本机题库与解题记录后写入备份</label>" +
       '<div class="btnrow"><button class="btn" type="button" id="learnRestoreGo">确认恢复</button></div>';
     var payloadJson = JSON.stringify(payload);
-    document.getElementById("learnRestoreGo").onclick = function () {
-      var mode = document.getElementById("restoreModeReplace").checked ? "replace" : "merge";
+    el("learnRestoreGo").onclick = function () {
+      var mode = el("restoreModeReplace").checked ? "replace" : "merge";
       var res = learnRestore(payloadJson, mode);
       LEARN_FLASH = learnFlash("ok", "恢复完成（" + (mode === "merge" ? "合并" : "覆盖") + "）：本机题库 " +
         res.items + " 条、解题记录 " + res.log + " 条、学习开关" + (res.enabled ? "开" : "关") +
@@ -3191,47 +3148,47 @@ function viewLearn() {
       refresh();
     };
   }
-  document.getElementById("learnToggle").onchange = function () {
+  el("learnToggle").onchange = function () {
     var s = learnLocal(); s.enabled = this.checked; learnSaveLocal(s);
     LEARN_FLASH = learnFlash("info", s.enabled ? "已启用经验学习。" : "已暂停经验学习：解题只用知识库与题库。");
     refresh();
   };
-  document.getElementById("clearMine").onclick = function () {
+  el("clearMine").onclick = function () {
     var s = learnLocal(); s.items = []; learnSaveLocal(s);
     LEARN_FLASH = learnFlash("info", "已清空我的题库（收藏与解题记录不影响）。");
     refresh();
   };
-  document.getElementById("clearLog").onclick = function () {
+  el("clearLog").onclick = function () {
     var s = learnLocal(); s.log = []; learnSaveLocal(s);
     LEARN_FLASH = learnFlash("info", "已清空解题记录。");
     refresh();
   };
-  app.querySelectorAll(".delMine").forEach(function (b) {
+  qsa(app, ".delMine").forEach(function (b) {
     b.onclick = function () {
       var s = learnLocal(); s.items.splice(+b.getAttribute("data-i"), 1); learnSaveLocal(s);
       LEARN_FLASH = learnFlash("info", "已删除该条，策略已重算。");
       refresh();
     };
   });
-  app.querySelectorAll(".delReflect").forEach(function (b) {
+  qsa(app, ".delReflect").forEach(function (b) {
     b.onclick = function () {
       var s2 = learnLocal(); s2.reflections.splice(+b.getAttribute("data-i"), 1);
       learnSaveLocal(s2); refresh();
     };
   });
-  app.querySelectorAll(".editMine").forEach(function (b) {
+  qsa(app, ".editMine").forEach(function (b) {
     b.onclick = function () {
       var s = learnLocal(), x = s.items[+b.getAttribute("data-i")];
       if (!x) return;
       LEARN_EDIT = +b.getAttribute("data-i");
-      document.getElementById("lfFace").value = x.face || "";
-      document.getElementById("lfCat").value = x.cat || "";
-      document.getElementById("lfAns").value = x.answer || "";
-      document.getElementById("lfExp").value = x.explain || "";
-      document.getElementById("lfSrc").value = x.source || "";
-      document.getElementById("learnOut").innerHTML = learnFlash("info",
+      el("lfFace").value = x.face || "";
+      el("lfCat").value = x.cat || "";
+      el("lfAns").value = x.answer || "";
+      el("lfExp").value = x.explain || "";
+      el("lfSrc").value = x.source || "";
+      el("learnOut").innerHTML = learnFlash("info",
         "正在编辑「" + esc(x.face) + "」：改好上方表单后点「入库并学习」即更新原条目。");
-      document.getElementById("lfFace").focus();
+      el("lfFace").focus();
       window.scrollTo(0, 0);
     };
   });
@@ -3239,7 +3196,7 @@ function viewLearn() {
   /* 回放自评：用经验库自身做考题，留一法避免自证 */
   loadExtra().then(function (extra) {
     var acc = replayAccuracy(model, extra);
-    var box = document.getElementById("replayBox");
+    var box = el("replayBox");
     if (!box) return;
     box.innerHTML = '<p class="meta">样本内留一法回放（n=' + acc.n + '）：方法推荐 <b>top1 ' +
       acc.top1 + '%</b>（标注首法 ' + acc.top1Primary + '%）、<b>top3 ' + acc.top3 +
@@ -3251,7 +3208,7 @@ function viewLearn() {
         }).join("") + "</table>" : '<p class="meta">全部回放命中，当前规律与推荐逻辑自洽。</p>') +
       '<p class="meta">命中率低时，多半是同类解析太少或解析没写清操作；补样本后重算即可（这就是「自我迭代」的度量）。</p>';
   }).catch(function () {
-    var box = document.getElementById("replayBox");
+    var box = el("replayBox");
     if (box) box.innerHTML = '<p class="meta">回放自评需要加载对应表数据，当前网络不可用，稍后重试。</p>';
   });
 }
@@ -3480,19 +3437,14 @@ function solveComplete(r) {
 }
 function normalizeSolve(r) {
   if (!r || typeof r !== "object") return r;
-  /* v2.10.0 思考碎片过滤：detail 里问号密集的是推理自言自语漏进 steps，不当解析展示 */
-  r.steps = normSteps(r).filter(function (st) {
-    return ((String(st.detail || "").match(/[?？]/g) || []).length < 3);
-  });
+  r.steps = cleanSteps(r); /* 思考碎片过滤见 cleanSteps */
   var reasm = normReassembly(r);
   if (reasm) r.reassembly = reasm;
   return r;
 }
 
 /* ================= 思考记录 / 复盘（v2.9.3） =================
-   每次智能作答/AI出谜的完整思考过程只存本机 localStorage（dengmi_think_log），不上传。
-   按「渠道 / 模型」分类：复盘页可按模型筛选分组，导出 MD 按模型分章或拆文件，
-   不同模型思考方式不同，迭代对症下药、不混在一起。最近 100 条，超长截断并标注。 */
+   每次智能作答/AI出谜的完整思考过程只存本机 localStorage（dengmi_think_log），不上传。 */
 var THINK_KEY = "dengmi_think_log", THINK_MAX = 100, THINK_REASON_CAP = 40000, THINK_ANSWER_CAP = 12000;
 function thinkLoad() { var l = store(THINK_KEY); return Array.isArray(l) ? l : []; }
 function thinkSaveList(list) {
@@ -3568,9 +3520,8 @@ function thinkFence(text) {
 }
 function thinkTime(at) {
   var d = new Date(at);
-  function z(n) { return (n < 10 ? "0" : "") + n; }
-  return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()) + " " +
-    z(d.getHours()) + ":" + z(d.getMinutes()) + ":" + z(d.getSeconds());
+  return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+    pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
 }
 function thinkRecordMD(rec) {
   var rf = thinkFence(rec.reasoning), af = thinkFence(rec.answer);
@@ -3638,16 +3589,49 @@ function thinkOneModelMD(group) {
 }
 function thinkFileName(modelKey, suffix) {
   var d = new Date();
-  function z(n) { return (n < 10 ? "0" : "") + n; }
   var safe = String(modelKey || "全部模型").replace(/[^\w\u4e00-\u9fa5.-]+/g, "-").replace(/^-+|-+$/g, "");
-  return "思考" + (suffix || "复盘") + "-" + safe + "-" + d.getFullYear() + z(d.getMonth() + 1) +
-    z(d.getDate()) + "-" + z(d.getHours()) + z(d.getMinutes()) + ".md";
+  return "思考" + (suffix || "复盘") + "-" + safe + "-" + d.getFullYear() + pad2(d.getMonth() + 1) +
+    pad2(d.getDate()) + "-" + pad2(d.getHours()) + pad2(d.getMinutes()) + ".md";
 }
 function downloadMD(name, text) {
-  var blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
-  var a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  downloadBlob(new Blob([text], { type: "text/markdown;charset=utf-8" }), name);
+}
+/* 本次作答思考 MD：题目 + 智能作答记录（它答/思考）+ 追问历轮 + 二次反思，
+   单条记录部分复用思考复盘的 thinkRecordMD；无追问/反思时如实标注暂无。 */
+function buildSolveThinkMD(o) {
+  var list = thinkLoad();
+  function byId(id) { return list.filter(function (x) { return x.id === id; })[0]; }
+  var main = byId(o.mainId) || list.filter(function (x) {
+    return x.kind === "智能作答" && norm(x.face) === norm(o.p.face); })[0];
+  var lines = ["# 本次思考复盘 · " + o.p.face, "", "## 题目", "",
+    "- **谜面**：" + o.p.face, "- **谜目**：" + (o.p.cat || "未给出"),
+    "- **提示**：" + (o.p.hint || "（无）"), "", "## 它答与思考过程", ""];
+  lines.push(main ? thinkRecordMD(main) : "（未找到本次智能作答思考记录）\n");
+  lines.push("## 追问历轮", "");
+  if (o.rounds && o.rounds.length) {
+    o.rounds.forEach(function (rd, i) {
+      lines.push("### 第 " + (i + 1) + " 轮追问", "", String(rd.q || ""), "",
+        "修正版：" + followSummary(rd.r), "");
+    });
+    (o.followIds || []).forEach(function (id) {
+      var r = byId(id); if (r) lines.push(thinkRecordMD(r));
+    });
+  } else lines.push("（暂无追问）", "");
+  lines.push("## 二次反思", "");
+  var refl = o.refl, rrec = byId(o.reflectId);
+  if (refl) {
+    if (refl.errorPoint) lines.push("- **错在哪一步**：" + refl.errorPoint);
+    if (refl.missedClue) lines.push("- **漏了什么线索**：" + refl.missedClue);
+    if (refl.keyInsight) lines.push("- **正确解法关键**：" + refl.keyInsight);
+    if (refl.derivedExplain) lines.push("- **按正解反推解析**：" + refl.derivedExplain);
+    if (refl.doubt) lines.push("- **疑点**：" + refl.doubt);
+    if (refl.rule) lines.push("- **可复用规律**：" + refl.rule);
+    if (refl.strategy) lines.push("- **下次策略**：" + refl.strategy);
+    lines.push("");
+  }
+  if (rrec) lines.push(thinkRecordMD(rrec));
+  if (!refl && !rrec) lines.push("（暂无二次反思）", "");
+  return lines.join("\n");
 }
 function copyText(text, btn) {
   function done() { if (btn) { var t = btn.textContent; btn.textContent = "已复制 ✓";
@@ -3766,31 +3750,31 @@ function viewThink(qs) {
     });
   }
   app.innerHTML = html;
-  var sel = document.getElementById("thinkFilter");
+  var sel = el("thinkFilter");
   if (sel) sel.onchange = function () {
     location.hash = "#/think" + (sel.value ? "?model=" + encodeURIComponent(sel.value) : "");
   };
   function byId(id) { return list.filter(function (r) { return r.id === id; })[0]; }
-  var ea = document.getElementById("thinkExportAll");
+  var ea = el("thinkExportAll");
   if (ea) ea.onclick = function () {
     downloadMD(thinkFileName(filter || "全部模型"), thinkAllMD(shown));
   };
-  var es = document.getElementById("thinkExportSplit");
+  var es = el("thinkExportSplit");
   if (es) es.onclick = function () {
     shownGroups.forEach(function (g, i) {
       setTimeout(function () { downloadMD(thinkFileName(g.modelKey), thinkOneModelMD(g)); }, i * 450);
     });
-    var fb = document.getElementById("thinkFb");
+    var fb = el("thinkFb");
     if (fb) fb.textContent = "正在按模型拆分导出 " + shownGroups.length +
       " 个 MD 文件（浏览器若拦截多个下载，请允许本站多文件下载，或改用「按模型分章」单文件导出）。";
   };
-  var clr = document.getElementById("thinkClear");
+  var clr = el("thinkClear");
   if (clr) clr.onclick = function () {
     if (!confirm("清空全部 " + list.length + " 条思考记录？此操作只清本机记录，不可恢复。")) return;
     thinkSaveList([]); viewThink(qs);
   };
   /* 清理已反思：必须用户点击并确认才删，绝不自动删除；二次反思记录与待反思保留 */
-  var cleanRef = document.getElementById("thinkCleanReflected");
+  var cleanRef = el("thinkCleanReflected");
   if (cleanRef) cleanRef.onclick = function () {
     var n = thinkLoad().filter(thinkIsReflected).length;
     if (!n) return;
@@ -3799,23 +3783,23 @@ function viewThink(qs) {
       "删除不可恢复；想留档请先点「导出 MD」再清理。")) return;
     thinkCleanReflected(); viewThink(qs);
   };
-  app.querySelectorAll(".thinkCopy").forEach(function (b) {
+  qsa(app, ".thinkCopy").forEach(function (b) {
     b.onclick = function () { var r = byId(b.getAttribute("data-id")); if (r) copyText("# " + r.modelKey + "\n\n" + thinkRecordMD(r), b); };
   });
-  app.querySelectorAll(".thinkExportOne").forEach(function (b) {
+  qsa(app, ".thinkExportOne").forEach(function (b) {
     b.onclick = function () { var r = byId(b.getAttribute("data-id"));
       if (r) downloadMD(thinkFileName(r.modelKey, "记录"), "# " + r.modelKey + "\n\n" + thinkRecordMD(r)); };
   });
   /* 历史补正解反思（单条/批量共用）：正解必填、解析可选 */
   function reflectOne(rec, btn) {
-    var box = app.querySelector('.thinkReflectBox[data-id="' + rec.id + '"]');
-    var ansEl = box && box.querySelector(".thinkCorrectAns");
-    var noteEl = box && box.querySelector(".thinkCorrectNote");
-    var outEl = box && box.querySelector(".thinkReflectOut");
-    var fbEl = box && box.querySelector(".thinkReflectFb");
+    var box = qs(app, '.thinkReflectBox[data-id="' + rec.id + '"]');
+    var ansEl = box && qs(box, ".thinkCorrectAns");
+    var noteEl = box && qs(box, ".thinkCorrectNote");
+    var outEl = box && qs(box, ".thinkReflectOut");
+    var fbEl = box && qs(box, ".thinkReflectFb");
     var ans = ansEl ? ansEl.value.trim() : "", exp = noteEl ? noteEl.value.trim() : "";
     function fail(msg) {
-      if (fbEl) { fbEl.className = "feedback show bad"; fbEl.textContent = msg; }
+      setFb(fbEl, "bad", msg);
       return Promise.reject(new Error(msg));
     }
     if (!ans) return fail("先填正确谜底（解析可留空）。");
@@ -3823,15 +3807,14 @@ function viewThink(qs) {
     if (v.errors.length) return fail("先修正：" + v.errors.join("；"));
     var cfg = llmCfg();
     if (!cfg.key) return fail("未接入模型，无法二次反思；去模型设置填 Key 后再点。");
-    var wrongSummary = (rec.reasoning
-      ? rec.reasoning.slice(0, 600) + (rec.reasoning.length > 900 ? " …… " + rec.reasoning.slice(-300) : "")
-      : "") + (rec.answer ? "\n最终答案原文：" + String(rec.answer).slice(0, 400) : "");
+    var wrongSummary = reasoningSummary(rec.reasoning) +
+      (rec.answer ? "\n最终答案原文：" + String(rec.answer).slice(0, 400) : "");
     if (btn) { btn.disabled = true; btn.textContent = "🏮 反思中…"; }
     if (outEl) outEl.innerHTML = '<div class="notice lantern-loading"><span class="flame">🏮</span>' +
       "<span>已把正解告诉 " + esc(cfg.model) + "，正在二次反思错因与规律…</span></div>" +
       '<pre class="streambox thinkReflectStream" hidden></pre>';
-    if (fbEl) { fbEl.className = "feedback"; fbEl.textContent = ""; }
-    var streamEl = outEl && outEl.querySelector(".thinkReflectStream");
+    setFb(fbEl, "");
+    var streamEl = outEl && qs(outEl, ".thinkReflectStream");
     return runReflect({ cfg: cfg, p: { face: rec.face, cat: rec.cat, hint: rec.hint || "" },
       wrongAnswer: thinkWrongAnswer(rec), wrongSummary: wrongSummary, ans: ans, exp: exp,
       thinkId: rec.id,
@@ -3843,7 +3826,7 @@ function viewThink(qs) {
       } })
     .then(function (out) {
       var bankNote = "";
-      var bankEl = document.getElementById("thinkBatchBank");
+      var bankEl = el("thinkBatchBank");
       if (!bankEl || bankEl.checked) {
         var res = learnAdd([{ face: rec.face, cat: rec.cat, answer: ans,
           explain: exp || out.refl.derivedExplain || "",
@@ -3854,17 +3837,17 @@ function viewThink(qs) {
       if (fbEl) { fbEl.className = "feedback show ok";
         fbEl.textContent = "反思完成，规律已存入经验库（按模型 " + out.modelKey + " 标注）；原记录已标记已反思、不会自动删除，想清理点本条删除按钮或上方「清理已反思记录」" +
           (exp ? "。" : "；本次只给了正确答案，解析由模型反推" + (out.refl.doubt ? "，含疑点标注。" : "。")); }
-      var ansLine = app.querySelector('.thinkAnsLine[data-id="' + rec.id + '"]');
+      var ansLine = qs(app, '.thinkAnsLine[data-id="' + rec.id + '"]');
       if (ansLine) ansLine.outerHTML = thinkAnswerLineHtml(Object.assign({}, rec,
         { correctAnswer: ans, correctExplain: exp || out.refl.derivedExplain || "",
           reflectedAt: new Date().toISOString() }));
-      var pick = app.querySelector('.thinkPick[data-id="' + rec.id + '"]');
+      var pick = qs(app, '.thinkPick[data-id="' + rec.id + '"]');
       if (pick) { pick.checked = false; pick.disabled = true; }
-      var cnt = document.getElementById("thinkPendingCount");
+      var cnt = el("thinkPendingCount");
       if (cnt) cnt.textContent = thinkLoad().filter(thinkIsPending).length;
-      var rcnt = document.getElementById("thinkReflectedCount");
+      var rcnt = el("thinkReflectedCount");
       if (rcnt) rcnt.textContent = thinkLoad().filter(thinkIsReflected).length;
-      var cbtn = document.getElementById("thinkCleanReflected");
+      var cbtn = el("thinkCleanReflected");
       if (cbtn) cbtn.disabled = !thinkLoad().filter(thinkIsReflected).length;
       return out;
     }, function (err) {
@@ -3876,42 +3859,36 @@ function viewThink(qs) {
     .then(function (out) { if (btn) { btn.disabled = false; btn.textContent = "补正解并二次反思"; } return out; },
       function (err) { if (btn) { btn.disabled = false; btn.textContent = "补正解并二次反思"; } throw err; });
   }
-  app.querySelectorAll(".thinkReflectOne").forEach(function (b) {
+  qsa(app, ".thinkReflectOne").forEach(function (b) {
     b.onclick = function () {
       var r = byId(b.getAttribute("data-id"));
       if (r) reflectOne(r, b).catch(function () {});
     };
   });
-  /* 粘贴整段自动识别谜底/解析 */
-  app.querySelectorAll(".thinkReflectBox").forEach(function (box) {
-    box.addEventListener("paste", function (e) {
-      var text = (e.clipboardData || window.clipboardData).getData("text");
-      if (!/(谜底|答案|解析|谜法|扣合)\s*[：:]/.test(text)) return;
-      var parsed = parseEntry(text);
-      if (!parsed.answer && !parsed.explain) return;
-      e.preventDefault();
-      if (parsed.answer) box.querySelector(".thinkCorrectAns").value = parsed.answer;
-      if (parsed.explain) box.querySelector(".thinkCorrectNote").value = parsed.explain;
+  qsa(app, ".thinkReflectBox").forEach(function (box) {
+    bindEntryPaste(box, function (parsed) {
+      if (parsed.answer) qs(box, ".thinkCorrectAns").value = parsed.answer;
+      if (parsed.explain) qs(box, ".thinkCorrectNote").value = parsed.explain;
     });
   });
-  app.querySelectorAll(".thinkReflectBox").forEach(function (box) {
+  qsa(app, ".thinkReflectBox").forEach(function (box) {
     bindOcrMini(box, function (text) {
-      return applyOcrCorrect(text, box.querySelector(".thinkCorrectAns"),
-        box.querySelector(".thinkCorrectNote"));
-    }, [box.querySelector(".thinkCorrectAns"), box.querySelector(".thinkCorrectNote")]);
+      return applyOcrCorrect(text, qs(box, ".thinkCorrectAns"),
+        qs(box, ".thinkCorrectNote"));
+    }, [qs(box, ".thinkCorrectAns"), qs(box, ".thinkCorrectNote")]);
   });
-  app.querySelectorAll(".thinkPick").forEach(function (c) {
+  qsa(app, ".thinkPick").forEach(function (c) {
     c.addEventListener("click", function (e) { e.stopPropagation(); });
   });
-  var pickAll = document.getElementById("thinkPickAll");
+  var pickAll = el("thinkPickAll");
   if (pickAll) pickAll.onclick = function () {
-    app.querySelectorAll(".thinkPick:not(:disabled)").forEach(function (c) { c.checked = true; });
+    qsa(app, ".thinkPick:not(:disabled)").forEach(function (c) { c.checked = true; });
   };
-  var batchBtn = document.getElementById("thinkBatchReflect");
+  var batchBtn = el("thinkBatchReflect");
   if (batchBtn) batchBtn.onclick = function () {
     var ids = [];
-    app.querySelectorAll(".thinkPick:checked").forEach(function (c) { ids.push(c.getAttribute("data-id")); });
-    var bfb = document.getElementById("thinkBatchFb");
+    qsa(app, ".thinkPick:checked").forEach(function (c) { ids.push(c.getAttribute("data-id")); });
+    var bfb = el("thinkBatchFb");
     if (!ids.length) { if (bfb) bfb.textContent = "先勾选待反思记录，并在每条里填好正确谜底（解析可选）。"; return; }
     batchBtn.disabled = true;
     var done = 0, failed = 0;
@@ -3920,7 +3897,7 @@ function viewThink(qs) {
       chain = chain.then(function () {
         if (bfb) bfb.textContent = "批量反思中：第 " + (i + 1) + " / " + ids.length + " 条…";
         var r = thinkLoad().filter(function (x) { return x.id === id; })[0] || byId(id);
-        var btn = app.querySelector('.thinkReflectOne[data-id="' + id + '"]');
+        var btn = qs(app, '.thinkReflectOne[data-id="' + id + '"]');
         return reflectOne(r, btn).then(function () { done++; }, function () { failed++; });
       });
     });
@@ -3931,7 +3908,7 @@ function viewThink(qs) {
         "；待反思还剩 " + thinkLoad().filter(thinkIsPending).length + " 条。";
     });
   };
-  app.querySelectorAll(".thinkDel").forEach(function (b) {
+  qsa(app, ".thinkDel").forEach(function (b) {
     b.onclick = function (ev) {
       /* 列表右侧快捷删除在 summary 内：阻止展开/收起，只删这一条 */
       if (ev) { ev.preventDefault(); ev.stopPropagation(); }
@@ -4062,56 +4039,56 @@ function viewSettings() {
     "<li>免费渠道预设（Groq/OpenRouter/Gemini/硅基流动/魔搭/Z.AI）据 awesome-free-ai-apis 清单 2026-12-10 核实版整理，免费额度与模型清单常变，以各平台控制台为准；注册拿 Key 后填入即可，多存几条轮换防限流。</li>" +
     "<li>费用由你所选厂商按其规则计，每次作答/出谜约一次对话调用；建议用免费额度或设消费上限。</li>" +
     "<li>换设备/清浏览器数据后 Key 会消失，需重新填；不要在公共电脑保存 Key。</li></ul>";
-  var prov = document.getElementById("prov"), fb = document.getElementById("sfb");
-  bindOcrMini(document.getElementById("sf"), function (text) {
+  var prov = el("prov"), fb = el("sfb");
+  bindOcrMini(el("sf"), function (text) {
     var t = String(text || ""), filled = [], m;
     if ((m = t.match(/(?:base\s*url|接口地址|地址)\s*[：:]\s*(https?:\/\/[^\s]+)/i))) {
-      document.getElementById("baseUrl").value = m[1].replace(/\/$/, ""); filled.push("Base URL");
+      el("baseUrl").value = m[1].replace(/\/$/, ""); filled.push("Base URL");
     } else if ((m = t.match(/https?:\/\/[^\s]+/))) {
-      document.getElementById("baseUrl").value = m[0].replace(/\/$/, ""); filled.push("Base URL");
+      el("baseUrl").value = m[0].replace(/\/$/, ""); filled.push("Base URL");
     }
     if ((m = t.match(/(?:模型名?|model)\s*[：:]\s*([^\s，,；;]+)/i))) {
-      document.getElementById("model").value = m[1]; filled.push("模型名");
+      el("model").value = m[1]; filled.push("模型名");
     }
     if ((m = t.match(/(?:配置名称|名称)\s*[：:]\s*([^\n，,；;]+)/))) {
-      document.getElementById("cfgName").value = m[1].trim(); filled.push("配置名称");
+      el("cfgName").value = m[1].trim(); filled.push("配置名称");
     }
     return filled.length ? "已填入：" + filled.join("、") + "，请逐字核对（尤其模型名）。"
       : "没识别出地址/模型名标签，请手动填或换带标签的截图。";
-  }, ["cfgName", "baseUrl", "model"].map(function (id) { return document.getElementById(id); }));
+  }, ["cfgName", "baseUrl", "model"].map(function (id) { return el(id); }));
   function note() {
     var p = PROVIDERS.filter(function (x) { return x.id === prov.value; })[0];
-    document.getElementById("provNote").textContent = p ? p.note : "";
+    el("provNote").textContent = p ? p.note : "";
   }
   function fillForm(c) {
-    document.getElementById("cfgName").value = c ? (c.name || "") : "";
+    el("cfgName").value = c ? (c.name || "") : "";
     prov.value = c ? c.provider : PROVIDERS[0].id;
-    document.getElementById("baseUrl").value = c ? c.baseUrl : PROVIDERS[0].baseUrl;
-    document.getElementById("model").value = c ? c.model : PROVIDERS[0].model;
-    document.getElementById("key").value = c ? c.key : "";
-    document.getElementById("mode").value = c ? c.mode : (PROVIDERS[0].cors ? "direct" : "proxy");
-    document.getElementById("formTitle").textContent = c ? "编辑配置：" + (c.name || providerName(c.provider)) : "添加新配置";
-    document.getElementById("saveBtn").textContent = c ? "保存修改" : "③ 保存并使用";
+    el("baseUrl").value = c ? c.baseUrl : PROVIDERS[0].baseUrl;
+    el("model").value = c ? c.model : PROVIDERS[0].model;
+    el("key").value = c ? c.key : "";
+    el("mode").value = c ? c.mode : (PROVIDERS[0].cors ? "direct" : "proxy");
+    el("formTitle").textContent = c ? "编辑配置：" + (c.name || providerName(c.provider)) : "添加新配置";
+    el("saveBtn").textContent = c ? "保存修改" : "③ 保存并使用";
     note();
   }
   prov.onchange = function () {
     var p = PROVIDERS.filter(function (x) { return x.id === prov.value; })[0];
     if (p && p.id !== "custom") {
-      document.getElementById("baseUrl").value = p.baseUrl;
-      document.getElementById("model").value = p.model;
-      document.getElementById("mode").value = p.cors ? "direct" : "proxy";
+      el("baseUrl").value = p.baseUrl;
+      el("model").value = p.model;
+      el("mode").value = p.cors ? "direct" : "proxy";
     }
     note();
   };
   function readForm() {
-    return { name: document.getElementById("cfgName").value.trim(),
-             provider: prov.value, baseUrl: document.getElementById("baseUrl").value.trim().replace(/\/$/, ""),
-             model: document.getElementById("model").value.trim(),
-             key: document.getElementById("key").value.trim(), mode: document.getElementById("mode").value };
+    return { name: val("cfgName"),
+             provider: prov.value, baseUrl: val("baseUrl").replace(/\/$/, ""),
+             model: val("model"),
+             key: val("key"), mode: el("mode").value };
   }
   function maskKey(k) { return k ? k.slice(0, 3) + "…" + k.slice(-3) : "（未填）"; }
   function renderList() {
-    var box = document.getElementById("cfgList");
+    var box = el("cfgList");
     if (!st.list.length) { box.innerHTML = '<p class="meta">暂无配置，在下方添加第一条。</p>'; return; }
     box.innerHTML = "<table><thead><tr><th>名称</th><th>渠道</th><th>模型</th><th>模式</th><th>Key</th><th>状态</th><th>操作</th></tr></thead><tbody>" +
       st.list.map(function (c) {
@@ -4124,37 +4101,37 @@ function viewSettings() {
           '<button class="btn plain" type="button" data-act="test" data-id="' + c.id + '">测试</button> ' +
           '<button class="btn plain" type="button" data-act="del" data-id="' + c.id + '">删除</button></td></tr>';
       }).join("") + "</tbody></table>";
-    box.querySelectorAll("button[data-act]").forEach(function (b) {
+    qsa(box, "button[data-act]").forEach(function (b) {
       b.onclick = function () {
         var c = st.list.filter(function (x) { return x.id === b.getAttribute("data-id"); })[0];
         if (!c) return;
         var act = b.getAttribute("data-act");
         if (act === "use") { st.currentId = c.id; saveLlmStore(st); renderList();
-          fb.className = "feedback show ok"; fb.textContent = "已切换当前配置：" + (c.name || providerName(c.provider)); }
+          setFb(fb, "ok", "已切换当前配置：" + (c.name || providerName(c.provider))); }
         else if (act === "edit") { editingId = c.id; fillForm(c);
-          document.getElementById("sf").scrollIntoView(); }
+          el("sf").scrollIntoView(); }
         else if (act === "del") {
           st.list = st.list.filter(function (x) { return x.id !== c.id; });
           if (st.currentId === c.id) st.currentId = st.list.length ? st.list[0].id : "";
           if (editingId === c.id) { editingId = ""; fillForm(null); }
           saveLlmStore(st); renderList();
-          fb.className = "feedback show ok"; fb.textContent = "已删除配置：" + (c.name || providerName(c.provider));
+          setFb(fb, "ok", "已删除配置：" + (c.name || providerName(c.provider)));
         }
         else if (act === "test") { testCfg(c); }
       };
     });
   }
   function testCfg(c) {
-    if (!c.key || !c.baseUrl || !c.model) { fb.className = "feedback show bad"; fb.textContent = "先填接口地址、模型名和 Key。"; return; }
-    fb.className = "feedback show info"; fb.textContent = "测试中（" + (c.name || providerName(c.provider)) + "）…";
+    if (!c.key || !c.baseUrl || !c.model) { setFb(fb, "bad", "先填接口地址、模型名和 Key。"); return; }
+    setFb(fb, "info", "测试中（" + (c.name || providerName(c.provider)) + "）…");
     callLLM(c, [{ role: "user", content: "只回复两个字：收到" }], 512) /* 推理模型思考也占 token，测试额度给足防 content 为空误判 */.then(function (t) {
-      fb.className = "feedback show ok"; fb.textContent = "连接成功，模型回复：" + t.slice(0, 60);
+      setFb(fb, "ok", "连接成功，模型回复：" + t.slice(0, 60));
     }).catch(function (err) {
       fb.className = "feedback show bad";
       fb.textContent = "连接失败：" + err.message + "。" + llmErrHint(err, c);
     });
   }
-  document.getElementById("sf").onsubmit = function (e) {
+  el("sf").onsubmit = function (e) {
     e.preventDefault(); var c = readForm();
     if (!c.name) c.name = providerName(c.provider);
     if (editingId) {
@@ -4169,12 +4146,12 @@ function viewSettings() {
     if (c.key) testCfg(c);
     editingId = ""; fillForm(null);
   };
-  document.getElementById("newBtn").onclick = function () {
+  el("newBtn").onclick = function () {
     editingId = ""; fillForm(null);
-    clearAllOcrIn(document.getElementById("sf")); /* 清空表单一并移除图片（v2.10.1） */
+    clearAllOcrIn(el("sf")); /* 清空表单一并移除图片（v2.10.1） */
   };
-  document.getElementById("testBtn").onclick = function () { testCfg(readForm()); };
-  document.getElementById("key").addEventListener("input", function () {
+  el("testBtn").onclick = function () { testCfg(readForm()); };
+  el("key").addEventListener("input", function () {
     var pid = detectProviderByKey(this.value.trim());
     if (pid && pid !== prov.value && !editingId) {
       prov.value = pid; prov.onchange();
@@ -4194,15 +4171,14 @@ function streamRender(id) {
     var now = Date.now();
     if (now - last < 80 && content) return;
     last = now;
-    var el = document.getElementById(id);
-    if (!el) return;
-    el.hidden = false;
-    el.textContent = (reasoning && !content ? "思考中…\n" + reasoning.slice(-600) : content);
-    el.scrollTop = el.scrollHeight;
+    var elm = el(id);
+    if (!elm) return;
+    elm.hidden = false;
+    elm.textContent = (reasoning && !content ? "思考中…\n" + reasoning.slice(-600) : content);
+    elm.scrollTop = elm.scrollHeight;
   };
 }
-/* LLM 调用：传 onDelta 时优先流式（边生成边渲染，推理模型不再整段干等）；
-   流式在出字前失败自动回退非流式一次。错误带上游状态码与响应摘要。 */
+/* LLM 调用：传 onDelta 时优先流式（边生成边渲染，推理模型不再整段干等）； */
 function llmSnippet(t) { return String(t || "").replace(/\s+/g, " ").trim().slice(0, 200); }
 /* content 可能是字符串或分段数组；推理模型 content 常为空、文本只在 reasoning(_content) */
 function llmText(v) {
@@ -4215,8 +4191,7 @@ function llmText(v) {
 }
 function llmReasoning(o) { return o ? llmText(o.reasoning_content || o.reasoning) : ""; }
 function callLLMOnce(cfg, messages, maxTokens, onDelta) {
-  /* OpenRouter 推理模型思考占额度：抑制思考强度且不回传思考，防 max_tokens 被思考耗尽写不到 JSON。
-     只对 OpenRouter 发送；其他渠道不认识该参数，上游报错时自动去掉重试（见下方 catch）。 */
+  /* OpenRouter 推理模型思考占额度：抑制思考强度且不回传思考，防 max_tokens 被思考耗尽写不到 JSON。 */
   var useReasoning = !_paramBadReasoning[cfg.baseUrl + "|" + cfg.model] && (cfg.provider === "openrouter" || /openrouter\.ai/i.test(cfg.baseUrl || "") || /qwen|glm|deepseek-r1|reason|think/i.test(cfg.model || ""));
   var attemptStart = 0;
   function attempt(stream, withReasoning) {
@@ -4351,9 +4326,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
 }
 
 /* ===== 统一模型调用层 v2.6.5（借鉴 WeduBoard MODEL-CALLS）=====
-   串行队列+最小间隔防批量限流；429/5xx/超时指数退避重试并遵守 Retry-After；
-   429 时自动切换到其他已存配置（failover）；参数不兼容自动去掉并记住；
-   finish_reason=length 时翻倍 max_tokens 重试；空正文重试一次。 */
+   串行队列+最小间隔防批量限流；429/5xx/超时指数退避重试并遵守 Retry-After； */
 var _llmQueue = Promise.resolve(), _llmLastAt = 0, _paramBad = {}, _paramBadReasoning = {};
 function _sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
 function _isRetryable(e){var m=String((e&&e.message)||e);return (e&&[408,425,429,499,500,502,503,504].indexOf(e.status)>=0)||/429|502|503|504|超时|timed?\s*out|rate limit|限流|Failed to fetch|NetworkError/i.test(m);}
@@ -4419,7 +4392,6 @@ function validateRiddle(r) {
   return errs;
 }
 
-
 /* 解析校验（u44–u46 错误分类）：逐段映射完整性 / 操作词覆盖 / 整句联想报警 */
 function validateAnalysis(face, cat, r) {
   var errs = [];
@@ -4470,15 +4442,15 @@ function viewAI(qs) {
       "</select></div>" +
     '<button class="btn" type="submit" id="genBtn"' + (cfg.key ? "" : " disabled") + ">出题</button></form>" +
     '<div id="aiFlow"></div>';
-  document.getElementById("af").onsubmit = function (e) {
+  el("af").onsubmit = function (e) {
     e.preventDefault();
-    var mId = document.getElementById("am").value;
+    var mId = el("am").value;
     if (!mId) {
       var all = []; D.classes.forEach(function (c) { all = all.concat(c.methods); });
       mId = all[Math.floor(Math.random() * all.length)];
     }
-    var diff = +document.getElementById("ad").value, cat = document.getElementById("ac").value;
-    var u = unitById[mId], flow = document.getElementById("aiFlow");
+    var diff = +el("ad").value, cat = el("ac").value;
+    var u = unitById[mId], flow = el("aiFlow");
     flow.innerHTML = '<div class="notice">正在用「' + esc(u.title) + "」出题（" + esc(cfg.model) +
 "），流式输出边生成边显示…</div>" + '<pre class="streambox" id="genStream" hidden></pre>';
     var sys = "你是灯谜制谜专家。严格按指定方法出谜。思考归思考，最终只输出一个JSON对象本身，禁止解释文字、禁止markdown代码块。" +
@@ -4536,27 +4508,27 @@ function viewAI(qs) {
         bindOcrMini(flow, function (text) {
           var d = parseEntry(text);
           var v = d.answer || String(text || "").replace(/\s+/g, "").slice(0, 16);
-          document.getElementById("aiAns").value = v;
+          el("aiAns").value = v;
           return "已填入谜底「" + v + "」，核对后提交。";
-        }, [document.getElementById("aiAns")]);
-        var fb = document.getElementById("aiFb");
+        }, [el("aiAns")]);
+        var fb = el("aiFb");
         function finish(ok, msg) {
           fb.className = "feedback show " + (ok ? "ok" : "bad");
           fb.innerHTML = msg + "<br>谜底：<b>" + esc(r.answer) + "</b>　扣合：" + esc(r.explain || "") +
             "<br>方法：" + tags(r.methods) +
             ' <button type="button" class="btn plain small" id="aiSave">收藏此题</button>';
-          document.getElementById("aiSave").onclick = function () {
+          el("aiSave").onclick = function () {
             saveAnswer({ face: r.face, cat: r.category || cat, answer: r.answer, explain: r.explain || "",
               methodChain: [methodName(mId)], alternativeReading: "", source: "ai-generated", correct: null, note: "" });
             fb.innerHTML += " 已收藏到本机。";
           };
         }
-        document.getElementById("aiSubmit").onclick = function () {
-          var v = norm(document.getElementById("aiAns").value);
-          if (!v) { fb.className = "feedback show info"; fb.textContent = "先输入谜底再提交。"; return; }
+        el("aiSubmit").onclick = function () {
+          var v = norm(el("aiAns").value);
+          if (!v) { setFb(fb, "info", "先输入谜底再提交。"); return; }
           finish(v === norm(r.answer), v === norm(r.answer) ? "答对了。" : "不对。");
         };
-        document.getElementById("aiReveal").onclick = function () { finish(false, "已看答案。"); };
+        el("aiReveal").onclick = function () { finish(false, "已看答案。"); };
       })
       .catch(function (err) {
         flow.innerHTML = '<div class="notice">出题失败：' + esc(err.message) + "。" + (err._genFail ? "" : esc(llmErrHint(err, cfg))) +
@@ -4659,7 +4631,7 @@ window.DengmiLearn = {
     callJSON: callLLMJSON },
   load: loadLearning, strategy: function () { return learnModel().strategy; }
 };
-var _ft=document.querySelector(".footer p"); if(_ft)_ft.innerHTML += " · 版本 v"+VER;
+var _ft=qs(document, ".footer p"); if(_ft)_ft.innerHTML += " · 版本 v"+VER;
 route();
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });
