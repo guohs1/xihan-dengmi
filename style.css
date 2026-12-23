@@ -381,3 +381,20 @@ main.wrap{position:relative;z-index:1;background:rgba(255,253,247,.97);border:1p
 .thinkReflectBox{border-top:1px dashed var(--line);margin-top:12px;padding-top:4px}
 .thinkReflectBox .solve-field label{font-size:14.5px}
 .thinkReflectBox textarea{width:100%;box-sizing:border-box}
+
+/* 思考复盘答案醒目展示 + 全站迷你图片识别（v2.10.0 本地） */
+.thinkAnsLine{display:block;margin:6px 0 2px;font-size:16px}
+.thinkAnsBig{font-family:"Songti SC","SimSun",serif;font-size:21px;color:var(--accent-deep,#7a2820);letter-spacing:.03em}
+.thinkVerdict{font-weight:700;border-radius:999px;padding:1px 9px;font-size:13.5px;white-space:nowrap}
+.thinkVerdict.ok{color:#14632e;background:#e2f4e7;border:1px solid #7fc493}
+.thinkVerdict.bad{color:#9c2418;background:#fde9e5;border:1px solid #e08a7d}
+.thinkAnsBox{margin:12px 0}
+.thinkAnsBox .face{font-size:24px}
+.ocr-mini{border:1.5px dashed var(--gold,#b08a2e);border-radius:10px;padding:9px 12px;margin:10px 0;background:rgba(255,248,232,.55);transition:background .15s,border-color .15s,box-shadow .15s}
+.ocr-mini.dragover,input.dragover,textarea.dragover{border-color:var(--accent,#a83226);background:rgba(168,50,38,.10);box-shadow:0 0 0 3px rgba(168,50,38,.25) inset}
+.ocr-mini .ocr-preview img{max-width:min(260px,100%);max-height:180px}
+@media (prefers-color-scheme:dark){
+  .thinkVerdict.ok{color:#8fd8a4;background:#1d3325;border-color:#3f7a52}
+  .thinkVerdict.bad{color:#f0a294;background:#3a211c;border-color:#8a4a3d}
+  .ocr-mini{background:rgba(60,48,28,.35)}
+}

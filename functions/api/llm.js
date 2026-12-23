@@ -49,7 +49,7 @@ export async function onRequestPost({ request }) {
   const wantStream = body?.stream === true;
   const maxTokens = Math.min(Math.max(parseInt(body?.max_tokens) || 600, 1), 4000);
   const temperature = typeof body?.temperature === "number"
-    ? Math.min(Math.max(body.temperature, 0), 2) : 0.8;
+    ? Math.min(Math.max(body.temperature, 0), 2) : 0.25;
   if (!baseUrl || !model || !key || !Array.isArray(messages) || !messages.length)
     return json({ error: { message: "缺少 baseUrl/model/key/messages" } }, 400);
   if (String(key).length > 300 || String(model).length > 100 || messages.length > 10)
