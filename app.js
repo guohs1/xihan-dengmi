@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.9.2 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.9.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.9.2";
+var VER = "2.9.3";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -987,6 +987,7 @@ solveFormHtml("hface", "hcat", loadDraft().face || "", loadDraft().cat || "", "h
 '<div class="cards">' +
 card("#/solve", "AI 解谜助手（主入口）", "输入谜面+谜目：检索站内经验后智能作答，谜底+方法链+别解点+扣合") +
 card("#/learn", "经验库 · 自我迭代", "补一条解析系统就学会：入库、生成线索规律、回放自评、解题复盘") +
+card("#/think", "思考复盘 · 按模型分类", "每次 AI 调用的完整思考过程只存本机，可按模型筛选、导出 MD 复盘迭代") +
 card("#/methods", "方法库", "七大类 40 法 + 谜格体系完整存放，算子、线索词、例谜、关系跳转") +
 card("#/bank", "题库", "字谜 2.7 万 / 歇后语 1.4 万 / 例谜（含手册29例）/ 我的题库，分页浏览搜索") +
 card("#/ai", "AI 出谜（辅助）", "用你接入的模型按方法出谜；非核心功能") +
@@ -1274,7 +1275,8 @@ var user = "" + p.face + "\n" + (p.cat || "未给出") + "\n" +
 '"methods":["主法","辅法"],"validation":{"面底不犯":true,"双向覆盖":true,"唯一性":true,"别解支点":"…"},' +
 '"confidence":"高|中|中低|低|存疑","notes":"疑点（无则空）"}。' +
 'steps 须逐段覆盖谜面每个分段（衬字须在 detail 注明），每条 detail 写清「原文片段→操作→部件」；无 steps 或无 reassembly 视为不合格输出。';
-callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 3000, streamRender("aiStream"), { requireSteps: true, face: p.face, cat: p.cat })
+callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 3000, streamRender("aiStream"), { requireSteps: true, face: p.face, cat: p.cat,
+  think: { kind: "智能作答", face: p.face, cat: p.cat, hint: p.hint || "" } })
 .then(function (r) {
 var errs = validateRiddle({ face: p.face, answer: r.answer, category: p.cat})
   .concat(validateAnalysis(p.face, p.cat, r));
@@ -1312,7 +1314,8 @@ out.innerHTML =
 ((r.notes || r.doubt) ? "<p><b>存疑/备注：</b>" + esc(r.notes || r.doubt) + "</p>" : "") +
 '<div class="btnrow"><button class="btn" id="saveAi">收藏本次作答</button>' +
 '<button class="btn plain" id="verdictOk">✓ 这条对，收进题库并学习</button>' +
-'<button class="btn plain" id="markWrong">✗ 不对，我来补正解与解析</button></div>' +
+'<button class="btn plain" id="markWrong">✗ 不对，我来补正解与解析</button>' +
+'<a class="btn plain" href="#/think" style="text-decoration:none">🧠 本次思考已记录 · 去复盘</a></div>' +
 '<div id="correctBox"></div><div class="feedback" id="saveFb"></div></div>';
 /* 先留一条解题记录（判定未定），✓/✗ 再补写结论 */
 var rec = solveLogAdd({ face: p.face, cat: p.cat, answer: r.answer, methods: methods,
@@ -2424,9 +2427,268 @@ function normalizeSolve(r) {
   if (reasm) r.reassembly = reasm;
   return r;
 }
+
+/* ================= 思考记录 / 复盘（v2.9.3） =================
+   每次智能作答/AI出谜的完整思考过程只存本机 localStorage（dengmi_think_log），不上传。
+   按「渠道 / 模型」分类：复盘页可按模型筛选分组，导出 MD 按模型分章或拆文件，
+   不同模型思考方式不同，迭代对症下药、不混在一起。最近 100 条，超长截断并标注。 */
+var THINK_KEY = "dengmi_think_log", THINK_MAX = 100, THINK_REASON_CAP = 40000, THINK_ANSWER_CAP = 12000;
+function thinkLoad() { var l = store(THINK_KEY); return Array.isArray(l) ? l : []; }
+function thinkSaveList(list) {
+  list = list.slice(0, THINK_MAX);
+  while (list.length) {
+    try { localStorage.setItem(THINK_KEY, JSON.stringify(list)); return list; }
+    catch (e) { list.pop(); } /* 存储爆了就从最旧的丢 */
+  }
+  try { localStorage.removeItem(THINK_KEY); } catch (e) {}
+  return list;
+}
+function thinkModelKey(provider, model) {
+  return (providerName(provider) || provider || "未知渠道") + " / " + (model || "未知模型");
+}
+function thinkPromptChars(messages) {
+  return (messages || []).reduce(function (n, m) { return n + String((m && m.content) || "").length; }, 0);
+}
+function thinkBegin(cfg, messages, meta) {
+  return { startedAt: Date.now(), kind: meta.kind || "AI调用",
+    face: meta.face || "", cat: meta.cat || "", hint: meta.hint || "",
+    initProvider: cfg.provider || "", initModel: cfg.model || "",
+    promptChars: thinkPromptChars(messages), parts: [] };
+}
+/* 低层调用成功一次记一段（重试/补解析/限流切换都会多段，合并进同一条记录） */
+function thinkNote(ctx, cfg, messages, content, reasoning, durationMs, mode) {
+  if (!ctx) return;
+  ctx.parts.push({ provider: cfg.provider || "", model: cfg.model || "", mode: mode || "",
+    durationMs: Math.round(durationMs || 0), promptChars: thinkPromptChars(messages),
+    content: String(content || ""), reasoning: String(reasoning || "") });
+}
+function thinkCap(text, cap) {
+  text = String(text || "");
+  if (text.length <= cap) return { text: text, truncated: false };
+  var head = Math.floor(cap * 0.75), tail = cap - head;
+  return { text: text.slice(0, head) + "\n\n……（思考过长，中间截断 " +
+    (text.length - cap) + " 字，保留开头与结尾）……\n\n" + text.slice(-tail), truncated: true };
+}
+function thinkFinish(ctx, result, err) {
+  if (!ctx) return null;
+  var last = ctx.parts[ctx.parts.length - 1] || {};
+  var provider = last.provider || ctx.initProvider, model = last.model || ctx.initModel;
+  var reasoning = ctx.parts.map(function (pt, i) {
+    if (!pt.reasoning) return "";
+    return (ctx.parts.length > 1 ? "【第" + (i + 1) + "次调用思考 · " +
+      thinkModelKey(pt.provider, pt.model) + "】\n" : "") + pt.reasoning;
+  }).filter(Boolean).join("\n\n");
+  var capped = thinkCap(reasoning, THINK_REASON_CAP);
+  var answer = err ? "" : (typeof result === "string" ? result : JSON.stringify(result, null, 2));
+  var ansCapped = thinkCap(answer, THINK_ANSWER_CAP);
+  var rec = { id: "t" + Date.now() + Math.floor(Math.random() * 1000),
+    at: new Date(ctx.startedAt).toISOString(), kind: ctx.kind,
+    provider: provider, providerName: providerName(provider), model: model,
+    modelKey: thinkModelKey(provider, model),
+    face: ctx.face, cat: ctx.cat, hint: ctx.hint,
+    promptChars: ctx.promptChars,
+    totalPromptChars: ctx.parts.reduce(function (n, pt) { return n + pt.promptChars; }, 0) || ctx.promptChars,
+    durationMs: Date.now() - ctx.startedAt,
+    reasoning: capped.text, reasoningChars: reasoning.length, truncated: capped.truncated,
+    answer: ansCapped.text, answerTruncated: ansCapped.truncated,
+    error: err ? String((err && err.message) || err) : "",
+    calls: ctx.parts.map(function (pt) { return { provider: pt.provider, model: pt.model,
+      modelKey: thinkModelKey(pt.provider, pt.model), mode: pt.mode, durationMs: pt.durationMs,
+      promptChars: pt.promptChars, reasoningChars: pt.reasoning.length, contentChars: pt.content.length }; }) };
+  var list = thinkLoad(); list.unshift(rec); thinkSaveList(list);
+  return rec;
+}
+function thinkFence(text) {
+  var runs = String(text || "").match(/`+/g) || [], max = 2;
+  runs.forEach(function (r) { max = Math.max(max, r.length); });
+  return "`".repeat(max + 1);
+}
+function thinkTime(at) {
+  var d = new Date(at);
+  function z(n) { return (n < 10 ? "0" : "") + n; }
+  return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()) + " " +
+    z(d.getHours()) + ":" + z(d.getMinutes()) + ":" + z(d.getSeconds());
+}
+function thinkRecordMD(rec) {
+  var rf = thinkFence(rec.reasoning), af = thinkFence(rec.answer);
+  var lines = ["## " + thinkTime(rec.at) + " · " + rec.kind + " · " + (rec.face || "（无谜面）"), "",
+    "### 题目信息", "",
+    "- **模型分类**：" + rec.modelKey,
+    "- **渠道**：" + (rec.providerName || rec.provider || "未知") + "（" + (rec.provider || "") + "）",
+    "- **模型**：" + (rec.model || "未知"),
+    "- **谜面**：" + (rec.face || "（无）"),
+    "- **谜目**：" + (rec.cat || "（未给出）"),
+    "- **提示**：" + (rec.hint || "（无）"),
+    "- **Prompt 字符数**：首次 " + rec.promptChars + " 字" +
+      (rec.totalPromptChars !== rec.promptChars ? "，含重试/补解析共 " + rec.totalPromptChars + " 字" : ""),
+    "- **耗时**：" + (rec.durationMs / 1000).toFixed(1) + " 秒",
+    "- **调用次数**：" + (rec.calls ? rec.calls.length : 0) +
+      (rec.calls && rec.calls.length > 1 ? "（" + rec.calls.map(function (c) {
+        return c.modelKey + " " + (c.durationMs / 1000).toFixed(1) + "s"; }).join("；") + "）" : ""),
+    "- **思考字数**：" + rec.reasoningChars + " 字" + (rec.truncated ? "（过长已截断保存，保留开头与结尾）" : ""),
+    "", "### 思考过程", ""];
+  if (rec.reasoning) lines.push(rf, rec.reasoning, rf);
+  else lines.push("（本次渠道/模型未返回思考过程：可能是非推理模型、思考被抑制参数关闭，或思考只在正文里。）");
+  lines.push("", "### 最终答案", "");
+  if (rec.error) lines.push("**调用失败**：" + rec.error);
+  else if (rec.answer) lines.push(af + "json", rec.answer, af);
+  else lines.push("（无）");
+  if (rec.answerTruncated) lines.push("", "（最终答案过长已截断保存。）");
+  lines.push("", "---", "");
+  return lines.join("\n");
+}
+/* 按模型分组（保持记录时间倒序，组内倒序） */
+function thinkGroupByModel(list) {
+  var groups = [], byKey = {};
+  list.forEach(function (rec) {
+    var k = rec.modelKey || thinkModelKey(rec.provider, rec.model);
+    if (!byKey[k]) { byKey[k] = { modelKey: k, records: [] }; groups.push(byKey[k]); }
+    byKey[k].records.push(rec);
+  });
+  return groups;
+}
+/* 全部导出：一个 MD 内按模型分章，一级标题=模型分类 */
+function thinkAllMD(list) {
+  var groups = thinkGroupByModel(list);
+  var out = ["思考复盘导出（按模型分类，共 " + list.length + " 条、" + groups.length +
+    " 个模型；导出于 " + thinkTime(new Date().toISOString()) + "，记录只存本机浏览器）", ""];
+  groups.forEach(function (g) {
+    out.push("# " + g.modelKey, "", "共 " + g.records.length + " 条。", "");
+    g.records.forEach(function (rec) { out.push(thinkRecordMD(rec)); });
+  });
+  return out.join("\n");
+}
+function thinkOneModelMD(group) {
+  return ["思考复盘导出（单模型，共 " + group.records.length + " 条；导出于 " +
+    thinkTime(new Date().toISOString()) + "）", "", "# " + group.modelKey, ""]
+    .concat(group.records.map(thinkRecordMD)).join("\n");
+}
+function thinkFileName(modelKey, suffix) {
+  var d = new Date();
+  function z(n) { return (n < 10 ? "0" : "") + n; }
+  var safe = String(modelKey || "全部模型").replace(/[^\w\u4e00-\u9fa5.-]+/g, "-").replace(/^-+|-+$/g, "");
+  return "思考" + (suffix || "复盘") + "-" + safe + "-" + d.getFullYear() + z(d.getMonth() + 1) +
+    z(d.getDate()) + "-" + z(d.getHours()) + z(d.getMinutes()) + ".md";
+}
+function downloadMD(name, text) {
+  var blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+}
+function copyText(text, btn) {
+  function done() { if (btn) { var t = btn.textContent; btn.textContent = "已复制 ✓";
+    setTimeout(function () { btn.textContent = t; }, 1500); } }
+  if (navigator.clipboard && navigator.clipboard.writeText)
+    navigator.clipboard.writeText(text).then(done, function () { fallback(); });
+  else fallback();
+  function fallback() {
+    var ta = document.createElement("textarea"); ta.value = text;
+    ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta);
+    ta.select(); try { document.execCommand("copy"); } catch (e) {}
+    document.body.removeChild(ta); done();
+  }
+}
+function viewThink(qs) {
+  setTitle("思考复盘"); navOn("think");
+  var list = thinkLoad(), groups = thinkGroupByModel(list);
+  var filter = (qs && qs.get("model")) || "";
+  var shown = filter ? list.filter(function (r) { return r.modelKey === filter; }) : list;
+  var shownGroups = thinkGroupByModel(shown);
+  var html = crumb([["思考复盘"]]) + "<h1>思考复盘 · 按模型分类</h1>" +
+    '<p class="lede">每次智能作答 / AI 出谜的<b>完整思考过程</b>都会记录在这里，按<b>渠道 / 模型</b>分类——' +
+    "不同模型思考方式不同，复盘迭代对症下药，不混在一起。导出为 <b>MD</b>：可单条导出、" +
+    "全部导出为一个 MD（按模型分章），或按模型拆成多个 MD 文件。</p>" +
+    '<div class="notice">隐私：思考记录<b>只存本机浏览器</b>（localStorage），不上传服务器；' +
+    "保留最近 " + THINK_MAX + " 条，单条思考超 " + THINK_REASON_CAP + " 字截断保存并标注。清浏览器数据即清除。</div>" +
+    '<div class="toolbar"><div class="field grow"><label for="thinkFilter">按模型筛选</label>' +
+    '<select id="thinkFilter"><option value="">全部模型（' + list.length + ' 条）</option>' +
+    groups.map(function (g) {
+      return '<option value="' + esc(g.modelKey) + '"' + (filter === g.modelKey ? " selected" : "") +
+        ">" + esc(g.modelKey) + "（" + g.records.length + " 条）</option>";
+    }).join("") + "</select></div>" +
+    '<div class="btnrow" style="margin:0">' +
+    '<button class="btn" type="button" id="thinkExportAll"' + (shown.length ? "" : " disabled") + ">导出 MD（按模型分章）</button>" +
+    '<button class="btn plain" type="button" id="thinkExportSplit"' + (shown.length ? "" : " disabled") + ">按模型拆分导出多个 MD</button>" +
+    '<button class="btn plain" type="button" id="thinkClear"' + (list.length ? "" : " disabled") + ">清空全部记录</button>" +
+    "</div></div>" +
+    '<p class="meta" id="thinkFb"></p>';
+  if (!list.length) {
+    html += '<div class="notice">暂无思考记录。去 <a href="#/solve">AI 解谜助手</a> 让 AI 作答一次，' +
+      "完整思考过程会自动记录到这里（推理型模型如 DeepSeek reasoner 会返回思考；非推理模型可能无思考返回，会如实标注）。</div>";
+  } else if (!shown.length) {
+    html += '<div class="notice">该模型暂无记录。</div>';
+  } else {
+    shownGroups.forEach(function (g) {
+      html += "<h2>" + esc(g.modelKey) + "（" + g.records.length + " 条）</h2>";
+      g.records.forEach(function (rec) {
+        html += '<details style="border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:10px 0">' +
+          "<summary style=\"cursor:pointer\"><b>" + esc(thinkTime(rec.at)) + "</b> · " + esc(rec.kind) +
+          " · " + esc(rec.face || "（无谜面）") + (rec.cat ? "（" + esc(rec.cat) + "）" : "") +
+          ' <span class="tag hot">' + esc(rec.modelKey) + "</span>" +
+          ' <span class="meta">思考 ' + rec.reasoningChars + " 字 · " +
+          (rec.durationMs / 1000).toFixed(1) + " 秒 · prompt " + rec.promptChars + " 字" +
+          (rec.error ? " · 失败" : "") + (rec.truncated ? " · 已截断" : "") + "</span></summary>" +
+          '<p class="meta">谜面：' + esc(rec.face || "（无）") + "　谜目：" + esc(rec.cat || "（未给出）") +
+          "　提示：" + esc(rec.hint || "（无）") + "　调用 " + (rec.calls ? rec.calls.length : 0) + " 次" +
+          (rec.totalPromptChars !== rec.promptChars ? "　含重试 prompt 共 " + rec.totalPromptChars + " 字" : "") + "</p>" +
+          "<h3>思考过程</h3>" +
+          (rec.reasoning ? '<pre class="streambox" style="max-height:420px">' + esc(rec.reasoning) + "</pre>"
+            : '<p class="meta">（本次渠道/模型未返回思考过程）</p>') +
+          "<h3>最终答案</h3>" +
+          (rec.error ? '<p class="meta">调用失败：' + esc(rec.error) + "</p>"
+            : '<pre class="streambox" style="max-height:300px">' + esc(rec.answer || "（无）") + "</pre>") +
+          '<div class="btnrow"><button class="btn plain small thinkCopy" type="button" data-id="' + rec.id + '">复制本条 MD</button>' +
+          '<button class="btn plain small thinkExportOne" type="button" data-id="' + rec.id + '">导出本条 MD</button>' +
+          '<button class="btn plain small thinkDel" type="button" data-id="' + rec.id + '">删除本条</button></div>' +
+          "</details>";
+      });
+    });
+  }
+  app.innerHTML = html;
+  var sel = document.getElementById("thinkFilter");
+  if (sel) sel.onchange = function () {
+    location.hash = "#/think" + (sel.value ? "?model=" + encodeURIComponent(sel.value) : "");
+  };
+  function byId(id) { return list.filter(function (r) { return r.id === id; })[0]; }
+  var ea = document.getElementById("thinkExportAll");
+  if (ea) ea.onclick = function () {
+    downloadMD(thinkFileName(filter || "全部模型"), thinkAllMD(shown));
+  };
+  var es = document.getElementById("thinkExportSplit");
+  if (es) es.onclick = function () {
+    shownGroups.forEach(function (g, i) {
+      setTimeout(function () { downloadMD(thinkFileName(g.modelKey), thinkOneModelMD(g)); }, i * 450);
+    });
+    var fb = document.getElementById("thinkFb");
+    if (fb) fb.textContent = "正在按模型拆分导出 " + shownGroups.length +
+      " 个 MD 文件（浏览器若拦截多个下载，请允许本站多文件下载，或改用「按模型分章」单文件导出）。";
+  };
+  var clr = document.getElementById("thinkClear");
+  if (clr) clr.onclick = function () {
+    if (!confirm("清空全部 " + list.length + " 条思考记录？此操作只清本机记录，不可恢复。")) return;
+    thinkSaveList([]); viewThink(qs);
+  };
+  app.querySelectorAll(".thinkCopy").forEach(function (b) {
+    b.onclick = function () { var r = byId(b.getAttribute("data-id")); if (r) copyText("# " + r.modelKey + "\n\n" + thinkRecordMD(r), b); };
+  });
+  app.querySelectorAll(".thinkExportOne").forEach(function (b) {
+    b.onclick = function () { var r = byId(b.getAttribute("data-id"));
+      if (r) downloadMD(thinkFileName(r.modelKey, "记录"), "# " + r.modelKey + "\n\n" + thinkRecordMD(r)); };
+  });
+  app.querySelectorAll(".thinkDel").forEach(function (b) {
+    b.onclick = function () {
+      thinkSaveList(thinkLoad().filter(function (r) { return r.id !== b.getAttribute("data-id"); }));
+      viewThink(qs);
+    };
+  });
+}
+
 /* 调模型并解析JSON：解析失败自动重试一次；requireSteps 时 steps/重组缺失自动追问补解析一次（不改谜底） */
 function callLLMJSON(cfg, messages, maxTokens, onDelta, opts) {
   opts = opts || {};
+  var thinkCtx = opts.think ? thinkBegin(cfg, messages, opts.think) : null;
+  if (thinkCtx) cfg = Object.assign({}, cfg, { _thinkCtx: thinkCtx });
   function supplement(r) {
     r = normalizeSolve(r);
     if (!opts.requireSteps || !r || !r.answer || solveComplete(r)) return Promise.resolve(r);
@@ -2456,7 +2718,7 @@ function callLLMJSON(cfg, messages, maxTokens, onDelta, opts) {
       })
       .catch(function () { r._stepsSupplementTried = true; return r; });
   }
-  return callLLM(cfg, messages, maxTokens, onDelta).then(function (txt) {
+  var mainPromise = callLLM(cfg, messages, maxTokens, onDelta).then(function (txt) {
     var r = extractJSON(txt);
     if (r) return supplement(r);
     var noThink = /qwen/i.test(cfg.model || "") ? "\n/no_think" : "";
@@ -2474,6 +2736,8 @@ function callLLMJSON(cfg, messages, maxTokens, onDelta, opts) {
       throw new Error("模型未按 JSON 输出（已自动重试一次）。模型原文摘要：" + (raw || "（空）"));
     });
   });
+  return mainPromise.then(function (r) { thinkFinish(thinkCtx, r, null); return r; },
+    function (err) { thinkFinish(thinkCtx, null, err); throw err; });
 }
 function llmErrHint(err, cfg) {
   var m = String((err && err.message) || err || "");
@@ -2670,7 +2934,9 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   /* OpenRouter 推理模型思考占额度：抑制思考强度且不回传思考，防 max_tokens 被思考耗尽写不到 JSON。
      只对 OpenRouter 发送；其他渠道不认识该参数，上游报错时自动去掉重试（见下方 catch）。 */
   var useReasoning = !_paramBadReasoning[cfg.baseUrl + "|" + cfg.model] && (cfg.provider === "openrouter" || /openrouter\.ai/i.test(cfg.baseUrl || "") || /qwen|glm|deepseek-r1|reason|think/i.test(cfg.model || ""));
+  var attemptStart = 0;
   function attempt(stream, withReasoning) {
+    attemptStart = Date.now();
     var url, payload;
     if (cfg.mode === "proxy") {
       url = "/api/llm";
@@ -2717,6 +2983,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
         var msg = j.choices && j.choices[0] && j.choices[0].message;
         var content = llmText(msg && msg.content);
         var reasoning = llmReasoning(msg);
+        thinkNote(cfg._thinkCtx, cfg, messages, content, reasoning, Date.now() - attemptStart, "非流式");
         /* content 为空但有思考过程：判通并回退用 reasoning（作答/出谜再从中提取 JSON） */
         if (!content && reasoning) { if (onDelta) onDelta("", reasoning); return reasoning; }
         if (!content) throw new Error("模型未返回内容" +
@@ -2756,6 +3023,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
         if (r.done) {
           arm(true);
           if (buf) buf.split("\n").forEach(handleLine);
+          thinkNote(cfg._thinkCtx, cfg, messages, content, reasoning, Date.now() - attemptStart, "流式");
           /* 只有思考过程也判通：回退 reasoning，作答/出谜从中提取 JSON */
           if (!content && reasoning) return reasoning;
           if (!content) throw new Error(sawData
@@ -2837,7 +3105,7 @@ function _callLLMInner(cfg,messages,maxTokens,onDelta,depth){
           var st=llmStore();
           var alt=st.list.filter(function(x){return x.id!==cfg.id&&x.key&&x.baseUrl&&x.model;})[0];
           if(alt&&onDelta)onDelta("（当前配置被限流，自动切换到「"+(alt.name||providerName(alt.provider))+"」重试…）","");
-          if(alt)return _sleep(1500).then(function(){return _callLLMInner(alt,messages,maxTokens,onDelta,depth+1);});
+          if(alt){if(cfg._thinkCtx)alt=Object.assign({},alt,{_thinkCtx:cfg._thinkCtx});return _sleep(1500).then(function(){return _callLLMInner(alt,messages,maxTokens,onDelta,depth+1);});}
         }
         if(_isRetryable(err)&&attemptNo<3){
           var wait=(err&&err.retryAfter)?Math.min(60000,err.retryAfter*1000):Math.min(30000,2000*Math.pow(2,attemptNo-1))+Math.random()*1000;
@@ -2935,7 +3203,8 @@ function viewAI(qs) {
       (u.io ? "操作：" + u.io.operation + "；线索词：" + u.io.cueWords.join("/") + "；校验：" + u.io.validation + "。" : "") +
       "难度：" + diff + "/5。谜目：" + cat + "。" +
       '输出 JSON：{"face":"谜面","category":"谜目","answer":"谜底","explain":"扣合说明（逐字扣合）"}';
-    callLLMJSON(cfg, [{ role: "system", content: sys }, { role: "user", content: user }], 3000, streamRender("genStream"))
+    callLLMJSON(cfg, [{ role: "system", content: sys }, { role: "user", content: user }], 3000, streamRender("genStream"),
+      { think: { kind: "AI出谜", face: "（出谜）" + u.title, cat: cat, hint: "难度" + diff + "/5" } })
       .then(function (r) {
         r.methods = [mId]; r.difficulty = diff;
         var errs = validateRiddle(r);
@@ -3024,6 +3293,7 @@ function viewHelp() {
     "<li>iPhone Safari：分享按钮 →「添加到主屏幕」。</li></ul>" +
     "<h2>隐私</h2><ul class=\"points\">" +
     "<li>收藏/纠错、我的题库与经验规律、解题记录、模型设置（含 Key）只存在本机浏览器 localStorage，不上传服务器；清浏览器数据即清除。</li>" +
+    "<li><b>思考复盘</b>：每次智能作答/AI出谜的完整思考过程只存本机（最近 100 条），按渠道/模型分类，可在<a href=\"#/think\">思考复盘</a>页按模型筛选并导出 MD。</li>" +
     "<li>全站共享的经验库来自仓库 <code>learn/corpus.json</code>（构建期生成 data/learning.json），不含任何本机数据。</li>" +
     "<li>代理模式下 Key 经本站 Workers 转发给模型厂商，只过路不落盘；介意的话用直连模式。</li></ul>" +
     "<h2>方法知识库来源清单</h2><ol>" + D.sources.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ol>";
@@ -3040,6 +3310,7 @@ function route() {
   else if (path.indexOf("unit/") === 0) viewUnit(path.slice(5));
   else if (path === "bank") viewBank(qs);
   else if (path === "learn") viewLearn();
+  else if (path === "think") viewThink(qs);
   else if (path === "method") { /* 旧按法刷题 → 题库按法筛选 */
     location.hash = "#/bank" + (qs.get("m") ? "?m=" + qs.get("m") : ""); return; }
   else if (path === "play" || path === "wrong") { location.hash = "#/bank"; return; }
@@ -3056,6 +3327,10 @@ window.DengmiLearn = {
   build: buildLearnModel, replay: replayAccuracy, pack: learnPack,
   backup: learnBackup, previewBackup: learnBackupPreview, restore: learnRestore,
   local: learnLocal, save: learnSaveLocal,
+  think: { load: thinkLoad, saveList: thinkSaveList, begin: thinkBegin, note: thinkNote,
+    finish: thinkFinish, recordMD: thinkRecordMD, allMD: thinkAllMD,
+    oneModelMD: thinkOneModelMD, group: thinkGroupByModel, fileName: thinkFileName,
+    callJSON: callLLMJSON },
   load: loadLearning, strategy: function () { return learnModel().strategy; }
 };
 var _ft=document.querySelector(".footer p"); if(_ft)_ft.innerHTML += " · 版本 v"+VER;
