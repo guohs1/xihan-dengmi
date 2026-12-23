@@ -366,3 +366,18 @@ main.wrap{position:relative;z-index:1;background:rgba(255,253,247,.97);border:1p
   main.wrap{margin:12px 8px 12px;padding:16px 14px 24px;border-radius:12px}
   .footer.wrap{margin:0 8px 104px}
 }
+
+/* 图片识别拖拽区 v2.9.6 */
+.ocr-drop{border:1.5px dashed var(--gold,#b08a2e);border-radius:10px;padding:12px 14px;margin:12px 0;background:rgba(255,248,232,.55);transition:background .15s,border-color .15s,box-shadow .15s}
+.ocr-drop:focus{outline:2px solid var(--gold,#b08a2e);outline-offset:2px}
+.ocr-drop.dragover,textarea.dragover{border-color:var(--accent,#a83226);background:rgba(168,50,38,.10);box-shadow:0 0 0 3px rgba(168,50,38,.25) inset}
+.ocr-preview{margin-top:10px}
+.ocr-preview img{max-width:min(320px,100%);max-height:220px;border-radius:8px;border:1px solid var(--line,#ddd);display:block}
+.ocr-drop details{margin-top:8px}
+.ocr-drop summary{cursor:pointer;color:var(--accent-deep,#7a2820)}
+
+/* 历史批量反思 v2.9.7 */
+.thinkPick{width:17px;height:17px;vertical-align:-3px;accent-color:var(--accent);cursor:pointer}
+.thinkReflectBox{border-top:1px dashed var(--line);margin-top:12px;padding-top:4px}
+.thinkReflectBox .solve-field label{font-size:14.5px}
+.thinkReflectBox textarea{width:100%;box-sizing:border-box}
