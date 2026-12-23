@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.7.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.7.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.7.1";
+var VER = "2.7.3";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -855,8 +855,22 @@ return '<div class="solve-field"><label for="' + faceId + '">谜面</label>' +
 '<p class="field-help">题目自带的提示或指定谜法填这里，AI 会优先按提示解。例如：离合、会意法、粉底格。没有提示就留空。</p>' +
 '<input type="text" id="' + hintId + '" value="' + esc(hint || "") +
 '" placeholder="如：离合、会意法、粉底格（可留空）" autocomplete="off" aria-label="提示"></div>' : "") +
-'<div class="solve-submit"><button class="btn" type="submit">让 AI 回答谜底</button></div>' +
+'<div class="solve-submit"><button class="btn" type="submit">让 AI 回答谜底</button> ' +
+'<button class="btn ghost" type="button" data-clear-draft>清空</button></div>' +
 '<div class="meta">也可以把整句粘贴到谜面框（如“千里牵念情先往 15笔字”），系统会自动把谜目拆到第二行。</div>';
+}
+
+/* 输入草稿：谜面/谜目/提示自动存 localStorage，切模型/切页/刷新回来不丢（v2.7.3） */
+function loadDraft() { var d = store("dengmi_draft"); return d && typeof d === "object" ? d : {}; }
+function saveDraft(face, cat, hint) { store("dengmi_draft", { face: face || "", cat: cat || "", hint: hint || "" }); }
+function bindDraft(faceId, catId, hintId) {
+  var f = document.getElementById(faceId), c = document.getElementById(catId), h = hintId ? document.getElementById(hintId) : null;
+  if (!f || !c) return;
+  function save() { saveDraft(f.value, c.value, h ? h.value : ""); }
+  [f, c, h].forEach(function (el) { if (el) { el.addEventListener("input", save); el.addEventListener("change", save); } });
+  f.addEventListener("paste", function () { setTimeout(save, 50); }); /* 粘贴自动拆谜目后也存 */
+  var clr = document.querySelector("[data-clear-draft]");
+  if (clr) clr.onclick = function () { f.value = ""; c.value = ""; if (h) h.value = ""; saveDraft("", "", ""); f.focus(); };
 }
 /* 谜面框粘贴整句时自动拆分谜目填入谜目框 */
 function bindPasteSplit(faceId, catId) {
@@ -882,7 +896,7 @@ app.innerHTML =
 "你为谜题补的每条解析都会入库并沉淀成线索规律（<a href=\"#/learn\">经验库</a>），越用越会。" + "</p>" +
 '<form class="bigsearch" id="homeSearch">' +
 '<div class="bigsearch-title">AI 解谜助手</div>' +
-solveFormHtml("hface", "hcat", "", "", "hhint", "") +
+solveFormHtml("hface", "hcat", loadDraft().face || "", loadDraft().cat || "", "hhint", loadDraft().hint || "") +
 '<div class="meta">示例：<a href="#/solve?q=' + encodeURIComponent("千里牵念情先往 15笔字") + '">千里牵念情先往（15笔字）</a> · ' +
 '<a href="#/solve?q=' + encodeURIComponent("航天员乘飞船，直入太空 7笔字") + '">航天员乘飞船，直入太空（7笔字）</a> · ' +
 '<a href="#/solve?q=' + encodeURIComponent("千里相逢 打一字") + '">千里相逢（打一字）</a></div></form>' +
@@ -917,11 +931,11 @@ c.methods.length + '</td><td><a href="#/methods?class=' + c.id + '">看本类方
 function card(href, t, p) {
 return '<a class="card" href="' + href + '"><h3>' + t + "</h3><p>" + p + "</p></a>";
 }
-bindPasteSplit("hface", "hcat");
+bindPasteSplit("hface", "hcat"); bindDraft("hface", "hcat", "hhint");
 document.getElementById("homeSearch").onsubmit = function (e) {
 e.preventDefault();
 var p = parseQuery(document.getElementById("hface").value, document.getElementById("hcat").value);
-var hh = document.getElementById("hhint").value.trim();
+var hh = document.getElementById("hhint").value.trim(); saveDraft(p.face, p.cat, hh);
 location.hash = "#/solve" + (p.face? "?q=" + encodeURIComponent(p.face) +
 (p.cat? "&cat=" + encodeURIComponent(p.cat): "") +
 (hh? "&hint=" + encodeURIComponent(hh): ""): "");
@@ -946,7 +960,11 @@ return item;
 }
 function viewSolve(qs) {
 setTitle("AI 解谜助手"); navOn("solve");
-var parsed = parseQuery(qs.get("q") || "", qs.get("cat") || "");
+var hasQs = !!(qs.get("q") || qs.get("cat") || qs.get("hint"));
+var draft = hasQs ? {} : loadDraft();
+var parsed = parseQuery(qs.get("q") || draft.face || "", qs.get("cat") || draft.cat || "");
+var initHint = qs.get("hint") || draft.hint || "";
+if (hasQs) saveDraft(parsed.face, parsed.cat, initHint);
 var cfg = llmCfg();
 app.innerHTML = crumb([["AI 解谜助手"]]) + "<h1>AI 解谜助手</h1>" +
 '<p class="lede">输入谜面与谜目：站内检索线索词/迁移信号/对应表命中的候选方法、字谜+歇后语+例谜相似检索、' +
@@ -954,13 +972,13 @@ app.innerHTML = crumb([["AI 解谜助手"]]) + "<h1>AI 解谜助手</h1>" +
 (cfg.key? "已接入模型，可在此基础上智能作答。":
 '尚未接入模型——先看站内检索结果，去 <a href="#/settings">模型设置</a> 填自己的 Key 可解锁完整作答。') + "</p>" +
 '<form class="bigsearch" id="solveForm">' +
-solveFormHtml("face", "cat", parsed.face, parsed.cat, "hint", qs.get("hint") || "") + "</form>" +
+solveFormHtml("face", "cat", parsed.face, parsed.cat, "hint", initHint) + "</form>" +
 '<div id="solveOut"></div>' + savedHtml();
 bindSaved(app);
 var runSeq = 0;
 function run() {
 var p = parseQuery(document.getElementById("face").value, document.getElementById("cat").value);
-p.hint = document.getElementById("hint").value.trim();
+p.hint = document.getElementById("hint").value.trim(); saveDraft(p.face, p.cat, p.hint);
 document.getElementById("face").value = p.face;
 document.getElementById("cat").value = p.cat;
 var out = document.getElementById("solveOut");
@@ -1001,9 +1019,10 @@ return "谜底「<b>" + esc(x.answer) + "</b>」" + (x.candidate? "（待核候�
 if (exacts.some(function (x) { return x.learned; }))
 html += '<p class="meta">其中标「已学解析」的是经验库/我的题库条目：谜底与解析来自你确认过的谜题，可直接采用。</p>';
 }
-html += "<h2>① 候选方法推荐（线索词 / 迁移信号 / 对应表 / 已学经验）</h2>";
+var secRecs = "", secSims = "", secHanzi = "", secCorr = "", secParts = "", secUnits = "", secAI = "";
+secRecs += "<h2>候选方法推荐（线索词 / 迁移信号 / 对应表 / 已学经验）</h2>";
 if (recs.length) {
-html += "<table><tr><th>方法</th><th>大类</th><th>推荐理由</th><th>操作要点</th><th></th></tr>" +
+secRecs += "<table><tr><th>方法</th><th>大类</th><th>推荐理由</th><th>操作要点</th><th></th></tr>" +
 recs.map(function (r) {
 var u = unitById[r.id], cls = methodClass[r.id];
 return "<tr><td>" + tags([r.id]) + "</td><td>" + esc(cls? cls.name: "") + "</td><td>" +
@@ -1011,25 +1030,25 @@ esc(r.reasons.slice(0, 3).join("；") + (r.reasons.length > 3? "…": "")) + "</
 '</td><td><a href="#/bank?tab=example&m=' + r.id + '">本法题</a></td></tr>';
 }).join("") + "</table>";
 } else {
-html += '<div class="notice">线索词未直接命中：多半是会意/借代类（无标记词，靠别解）。建议先顿读找别解，再看下方相似例谜与相关单元。</div>';
+secRecs += '<div class="notice">线索词未直接命中：多半是会意/借代类（无标记词，靠别解）。建议先顿读找别解，再看下方相似例谜与相关单元。</div>';
 }
 if (hint.rules.length) {
 var shownRules = hint.rules.filter(function (r) { return r.share >= 0.2; }).slice(0, 6);
-html += shownRules.length ? '<p class="meta">已学规律命中：' + shownRules.map(function (r) {
+secRecs += shownRules.length ? '<p class="meta">已学规律命中：' + shownRules.map(function (r) {
   return esc(r.cat ? ("谜目「" + r.token + "」→ " + methodName(r.method) + "（" + r.n + " 例）")
     : ("「" + r.token + "」→ " + methodName(r.method) + "（" + r.n + " 例）"));
 }).join("；") + "。规律只调候选顺序，不作答案证据。</p>" : "";
 }
-html += "<h2>② 相似检索（字谜 2.7 万 + 歇后语 1.4 万 + 例谜）</h2>";
-html += sims.length? SIM_TABLE_HEAD + sims.map(simRow).join("") + "</table>"
+secSims += "<h2>相似检索（字谜 2.7 万 + 歇后语 1.4 万 + 例谜）</h2>";
+secSims += sims.length? SIM_TABLE_HEAD + sims.map(simRow).join("") + "</table>"
 : '<div class="notice">大题库暂无足够相似的条目。方法推荐与 AI 作答仍可参考。</div>';
-html += "<h2>③ 汉字离线校验（笔画 / 部件 / 谐音）</h2>";
-html += '<p class="meta">谜面逐字：' + hz.faceInfo.map(function (x) {
+secHanzi += "<h2>汉字离线校验（笔画 / 部件 / 谐音）</h2>";
+secHanzi += '<p class="meta">谜面逐字：' + hz.faceInfo.map(function (x) {
 return x.ch + (x.strokes? "（" + x.strokes + "画" + (x.decomp? " " + x.decomp: "") +
 (x.pinyin? " " + x.pinyin: "") + "）": "（汉字库未收）");
 }).join(" ") + (hz.need? " · 谜目要求 <b>" + hz.need + " 笔</b>": "") + "</p>";
 if (hz.rows.length) {
-html += "<table><tr><th>候选字</th><th>笔画校验</th><th>部件（IDS）</th><th>与谜面部件重合</th><th>拼音 / 谐音线索</th></tr>" +
+secHanzi += "<table><tr><th>候选字</th><th>笔画校验</th><th>部件（IDS）</th><th>与谜面部件重合</th><th>拼音 / 谐音线索</th></tr>" +
 hz.rows.map(function (r) {
 return "<tr><td><b>" + esc(r.ch) + "</b>" + (r.oldword? '<div class="meta">繁体 ' + esc(r.oldword) + "</div>": "") +
 "</td><td>" + (r.strokeOk === null? r.strokes + " 画（谜目未限定笔画）":
@@ -1041,16 +1060,16 @@ return "<tr><td><b>" + esc(r.ch) + "</b>" + (r.oldword? '<div class="meta">繁�
 }).join("") + "</table>";
 }
 if (hz.compCands.length) {
-html += '<p class="meta">部件候选字（' + (hz.need? hz.need + " 画且": "") +
+secHanzi += '<p class="meta">部件候选字（' + (hz.need? hz.need + " 画且": "") +
 "与谜面字部件重合，仅作离合线索、非谜底断言）：" +
 hz.compCands.map(function (c) {
 return '<span class="tag hot">' + esc(c.ch) + " " + c.strokes + "画 " + esc(c.decomp) +
 "（重合 " + esc(c.overlap.join("")) + "）</span>";
 }).join("") + "</p>";
 }
-html += "<h2>④ 对应表与迁移信号</h2>";
+secCorr += "<h2>对应表与迁移信号</h2>";
 if (corr.length || signals.length) {
-html += "<table><tr><th>命中词</th><th>类别</th><th>对应关系 / 操作</th><th>推荐方法</th></tr>" +
+secCorr += "<table><tr><th>命中词</th><th>类别</th><th>对应关系 / 操作</th><th>推荐方法</th></tr>" +
 signals.map(function (sh) {
 return "<tr><td><b>" + esc(sh.words.join("/")) + "</b></td><td>迁移信号（手册01）</td><td>" +
 esc(sh.sig.op) + "</td><td>" + tags(sh.sig.methods) + "</td></tr>";
@@ -1061,10 +1080,10 @@ esc(e.r) + "</td><td>" + tags(e.m) + "</td></tr>";
 }).join("") + "</table>" +
 '<p class="meta">单字对应（如地支/简称单字）只作线索，须结合谜目与扣合复核，勿倒吊、勿重门。</p>';
 } else {
-html += '<div class="notice">谜面未命中对应表（地支生肖/天干五行/地名简称/年龄别称/借代集）与迁移信号词。</div>';
+secCorr += '<div class="notice">谜面未命中对应表（地支生肖/天干五行/地名简称/年龄别称/借代集）与迁移信号词。</div>';
 }
 if (partHits.length) {
-html += "<h2>④+ 解析部件库命中（可套用积木）</h2><table><tr><th>命中触发</th><th>部件</th><th>操作（解析片段）</th><th>来源题</th></tr>" +
+secParts += "<h2>解析部件库命中（可套用积木）</h2><table><tr><th>命中触发</th><th>部件</th><th>操作（解析片段）</th><th>来源题</th></tr>" +
 partHits.map(function (x) {
 return "<tr><td><b>" + esc(x.hit) + "</b></td><td><b>" + esc(x.p.part) + "</b></td><td>" +
 esc(x.p.op) + "</td><td>" + esc(x.p.from) + "</td></tr>";
@@ -1072,21 +1091,25 @@ esc(x.p.op) + "</td><td>" + esc(x.p.from) + "</td></tr>";
 '<p class="meta">部件来自已确认题目的解析拆解：新题含相同字/词时可直接套用再组合，但须与全题逐段扣合、笔画与面底不犯复核，套不通就弃。</p>';
 }
 if (kwUnits.length) {
-html += "<h2>⑤ 相关知识单元</h2><table><tr><th>编号</th><th>标题</th><th>摘要</th></tr>" +
+secUnits += "<h2>相关知识单元</h2><table><tr><th>编号</th><th>标题</th><th>摘要</th></tr>" +
 kwUnits.map(function (u) {
 return "<tr><td>" + u.id + '</td><td><a href="#/unit/' + u.id + '"><b>' + esc(u.title) +
 "</b></a></td><td>" + esc(u.summary) + "</td></tr>";}).join("") + "</table>";
 }
-html += "<h2>⑥ 智能作答（检索增强）</h2><div id=\"aiSolve\">";
+secAI += "<h2>智能作答（检索增强）</h2><div id=\"aiSolve\">";
 if (cfg.key) {
-html += '<p class="meta">将以《中文灯谜解题手册·01》提示词为基底，把上方方法算子、相似条目、对应表、汉字校验组装成提示词，' +
+secAI += '<p class="meta">将以《中文灯谜解题手册·01》提示词为基底，把站内检索到的方法算子、相似条目、对应表、汉字校验组装成提示词，' +
 "发给你的模型（" + esc(cfg.model) + "）作答；结果经面底不犯/字数/笔画自动校验，不合格标存疑，推断与疑点须注明。</p>" +
 '<div class="btnrow"><button class="btn" id="aiSolveBtn">让 AI 依据站内经验作答</button></div><div id="aiSolveOut"></div>';
 } else {
-html += '<div class="notice">未接入大模型：以上站内检索即离线辅助。去 <a href="#/settings">模型设置</a> ' +
+secAI += '<div class="notice">未接入大模型：下方站内检索即离线辅助。去 <a href="#/settings">模型设置</a> ' +
 "选渠道填自己的 Key（只存本机），即可解锁检索增强作答（谜底+方法链+别解点+扣合说明+疑点）。</div>";
 }
-html += "</div>";
+secAI += "</div>";
+/* 结果顺序：①智能作答 ②候选方法推荐，其后相似/校验/对应/解析部件/相关单元；序号按实际出现的板块连续编号 */
+var secOrder = [secAI, secRecs, secSims, secHanzi, secCorr, secParts, secUnits];
+var circled = ["①","②","③","④","⑤","⑥","⑦"]; var secNo = 0;
+secOrder.forEach(function (sec) { if (sec) html += sec.replace("<h2>", "<h2>" + circled[secNo++] + " "); });
 out.innerHTML = html;
 bindReveal(out);
 var btn = document.getElementById("aiSolveBtn");
@@ -1101,7 +1124,7 @@ out.innerHTML = '<div class="notice">大题库加载失败：' + esc(err.message
 "。请检查网络后重试；方法库与站内例谜仍可查阅。</div>";
 });
 }
-bindPasteSplit("face", "cat");
+bindPasteSplit("face", "cat"); bindDraft("face", "cat", "hint");
 document.getElementById("solveForm").onsubmit = function (e) { e.preventDefault(); run();};
 if (parsed.face) run();
 }
