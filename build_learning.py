@@ -52,7 +52,7 @@ def method_id_of(x, names):
     return ""
 
 
-def main():
+def main(output=None):
     if not SRC.exists():
         print(f"[skip] 未找到 {SRC}")
         return
@@ -113,15 +113,16 @@ def main():
         "items": items,
         "stats": {"methods": hist_m, "cats": hist_c, "sources": hist_s},
     }
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    out = pathlib.Path(output) if output is not None else OUT
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
     for s in skipped:
         print(f"[skip] {s}")
     for w in warned:
         print(f"[warn] {w}")
     print(f"learning items={len(items)}（跳过 {len(skipped)}，警告 {len(warned)}）"
-          f" 方法覆盖 {len(hist_m)} 种 -> {OUT} {OUT.stat().st_size}B")
+          f" 方法覆盖 {len(hist_m)} 种 -> {out} {out.stat().st_size}B")
     return data
 
 

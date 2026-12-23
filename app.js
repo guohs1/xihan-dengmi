@@ -1351,7 +1351,7 @@ function loadTesseract() {
   if (_tessLoading) return _tessLoading;
   _tessLoading = new Promise(function (resolve, reject) {
     var sc = document.createElement("script");
-    sc.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    sc.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
     sc.onload = function () { window.Tesseract ? resolve(window.Tesseract) : reject(new Error("OCR 组件加载失败")); };
     sc.onerror = function () { _tessLoading = null; reject(new Error("OCR 组件加载失败（需联网），请检查网络后重试")); };
     document.head.appendChild(sc);

@@ -14,7 +14,7 @@ BiRdQA 未收录：官方需填申请表单获取，无公开直下渠道。
 题库浏览只取当前页所在分片，关键词搜索/相似检索才并行取全部分片（SW 运行时缓存）。
 汉字字段精简为数组 [字, 拼音, 部件IDS, 部首, 笔画, 繁体(同形则空)]。
 """
-import json, pathlib, re, shutil
+import json, pathlib, re, shutil, tempfile
 
 DATA = pathlib.Path.home() / "workspace/dengmi-data"
 OUT = pathlib.Path(__file__).parent / "data"
@@ -38,9 +38,33 @@ def shards(prefix, items):
     return names, sizes
 
 def main():
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    OUT.mkdir(parents=True)
+    required = [
+        DATA / "raw/CC-Riddle/CC-Riddle.jsonl",
+        DATA / "raw/chinese-xinhua/data/xiehouyu.json",
+        DATA / "raw/chinese-xinhua/data/word.json",
+        DATA / "raw/makemeahanzi/dictionary.txt",
+        DATA / "correspondence-tables.json",
+        DATA / "handbook01/cases.jsonl",
+        pathlib.Path.home() / "workspace/dengmi/灯谜知识库.json",
+    ]
+    missing = [str(p) for p in required if not p.exists()]
+    if missing:
+        raise FileNotFoundError("缺少构建源文件：\n" + "\n".join(missing))
+
+    global OUT
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    staging_context = tempfile.TemporaryDirectory(prefix=".dengmi-data-", dir=OUT.parent)
+    staging_root = pathlib.Path(staging_context.name)
+    staging = staging_root / "data"
+    staging.mkdir()
+    OUT = staging
+    try:
+        build_data(staging_context)
+    except Exception:
+        staging_context.cleanup()
+        raise
+
+def build_data(staging_context):
 
     # ---- CC-Riddle 字谜：清洗去重（同谜面+谜底保留 human）----
     raw = [json.loads(l) for l in (DATA / "raw/CC-Riddle/CC-Riddle.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -242,9 +266,28 @@ def main():
     # 经验库 data/learning.json 也放在 data/ 下：重建数据后一并重生，避免被清空
     try:
         import build_learning
-        build_learning.main()
+        build_learning.main(output=OUT / "learning.json")
     except Exception as e:
         print(f"[warn] 经验库未重建（{e}）；可单独运行 python3 build_learning.py")
+
+    backup = OUT.parent / ".dengmi-data-old"
+    real_out = pathlib.Path(__file__).parent / "data"
+    if backup.exists():
+        if backup.is_dir():
+            shutil.rmtree(backup)
+        else:
+            backup.unlink()
+    if real_out.exists():
+        real_out.rename(backup)
+    try:
+        OUT.rename(real_out)
+    except Exception:
+        if backup.exists():
+            backup.rename(real_out)
+        raise
+    if backup.exists():
+        shutil.rmtree(backup)
+    staging_context.cleanup()
 
 if __name__ == "__main__":
     main()
