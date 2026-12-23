@@ -247,151 +247,122 @@ th{background:var(--soft)}
   .bigsearch .strip{right:8px;width:20px;font-size:12px}
 }
 
-/* ===== v2.9.0 动态元宵灯会背景：夜空/三层灯笼串/孔明灯/光点/烟花/屋檐/倒影 =====
-   统一灯会夜景作背景，内容区宣纸卡片保证可读（浅色宣纸、深色墨纸）。
-   背景层 fixed + z-index:-1 + pointer-events:none，只动 transform/opacity。 */
-body{background:#0e1526}
-#lantern-bg{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;
-  background:linear-gradient(180deg,#0a1122 0%,#12203f 34%,#1d2c4e 58%,#33355a 78%,#5a3d4a 92%,#6e453c 100%)}
-#lantern-bg::after{content:"";position:absolute;inset:0;
-  background:radial-gradient(ellipse 90% 46% at 50% 108%,rgba(246,170,80,.30),transparent 62%),
-             radial-gradient(ellipse 46% 30% at 88% 6%,rgba(240,220,170,.14),transparent 70%)}
-#lantern-bg.lb-paused *{animation-play-state:paused!important}
-.lb-par{position:absolute;inset:0;will-change:transform}
-/* 内容区：宣纸面板浮在灯会上 */
-main.wrap{background:rgba(255,253,247,.97);border:1px solid var(--gold-soft);border-radius:14px;
+/* ===== v2.9.2 动态元宵灯会背景（融合外部代码，位置调整不遮内容） ===== */
+/* Shared palette. The isolated body keeps the negative layer above its paint. */
+:root {
+  --lantern-night:#070e29; --lantern-blue:#222959; --lantern-dusk:#824669;
+  --lantern-moon:#fff4c3; --lantern-star:#fff1cc; --lantern-cloud:#a29bc2;
+  --lantern-red:#df2018; --lantern-edge:#770816; --lantern-hot:#ff9430;
+  --lantern-gold:#ffda75; --lantern-brass:#a9531e; --lantern-wire:#401d29;
+  --lantern-roof:#0c0c22; --lantern-tile:#503045; --lantern-window:#ffba54;
+  --lantern-paper:#fff8e8; --lantern-ink:#361e21; --lantern-seal:#a9201b;
+}
+body{isolation:isolate;background:var(--lantern-night)}
+.lantern-scene {
+  position:fixed; inset:0; z-index:-1; pointer-events:none; overflow:hidden;
+  background:linear-gradient(var(--lantern-night),var(--lantern-blue) 49%,var(--lantern-dusk) 91%,#cc6854);
+}
+.lantern-scene * {position:absolute; display:block; box-sizing:border-box}
+.lantern-plane {inset:0; transition:transform .8s ease-out}
+.lantern-star,.lantern-mote,.lantern-spark {
+  border-radius:50%; background:var(--lantern-star); box-shadow:0 0 6px currentColor;
+  color:var(--lantern-star); animation:lantern-pulse var(--time) ease-in-out var(--delay) infinite alternate;
+}
+.lantern-bright::after {content:"";position:absolute;inset:-125%;background:currentColor;
+  clip-path:polygon(50% 0,57% 43%,100% 50%,57% 57%,50% 100%,43% 57%,0 50%,43% 43%)}
+@keyframes lantern-pulse {from{opacity:var(--low,.22)} to{opacity:var(--high,1)}}
+.lantern-moon {
+  width:min(6.2vw,9vh); aspect-ratio:1; left:92.5%; top:11%; transform:translate(-50%,-50%);
+  border-radius:50%; background:radial-gradient(circle at 40% 38%,#fffdea,var(--lantern-moon) 70%,#efb869);
+  box-shadow:0 0 16px #fff2ab66,0 0 65px 20px #ffcc7852,0 0 140px 55px #ffb47822;
+}
+.lantern-cloud {width:clamp(160px,20vw,380px); color:var(--lantern-cloud);
+  animation:lantern-drift var(--time) ease-in-out var(--delay) infinite alternate}
+@keyframes lantern-drift {from{transform:translateX(-19vw)}to{transform:translateX(20vw)}}
+/* One em equals the lantern's body width. Both pendulums pivot at their attachment. */
+.lantern-hang {width:1em;height:1.22em; transform-origin:50% 0;
+  animation:lantern-swing var(--period) ease-in-out var(--phase) infinite}
+.lantern-hang svg {width:100%;height:100%;overflow:visible}
+.lantern-far {opacity:.57;filter:blur(.8px)}
+.lantern-mid {opacity:.86}
+.lantern-core {animation:lantern-pulse var(--time) ease-in-out var(--phase) infinite alternate}
+.lantern-halo {inset:-68% -100% -93%;background:radial-gradient(closest-side,#ffb839aa,#ff631f42 47%,transparent);
+  --low:.45;animation:lantern-pulse var(--time) ease-in-out var(--phase) infinite alternate}
+.lantern-hang .lantern-tail {width:.2em;height:.53em;top:99%;left:40%; transform-origin:50% 0;
+  animation:lantern-swing var(--period) ease-in-out calc(var(--phase) + var(--period) / 4) infinite}
+@keyframes lantern-swing {0%,100%{transform:rotate(calc(-1 * var(--angle)))}50%{transform:rotate(var(--angle))}}
+/* Separate climbing, wandering and flame motion so that transforms compose. */
+.lantern-rise {bottom:-60px;animation:lantern-rise var(--time) linear var(--delay) both}
+@keyframes lantern-rise {
+  0%{opacity:0;transform:translateY(0)} 17%,56%{opacity:.95}
+  100%{transform:translateY(-105vh) scale(.22);opacity:0}
+}
+.lantern-float {inset:0;animation:lantern-wander var(--wave) ease-in-out var(--delay) infinite alternate}
+@keyframes lantern-wander {from{transform:translateX(-17px) rotate(-9deg)}to{transform:translateX(17px) rotate(9deg)}}
+.lantern-float::before {content:"";position:absolute;inset:0;
+  background:radial-gradient(ellipse at bottom,#fffbb4,var(--lantern-hot) 46%,#f64418 86%);
+  clip-path:polygon(0 8%,50% 0,100% 8%,85% 94%,50% 100%,15% 94%)}
+.lantern-float::after {content:"";position:absolute;bottom:0;left:35%;width:30%;height:36%;
+  border-radius:80% 20% 50% 50%;background:#fffddb;box-shadow:0 0 10px 4px #ffc22a;
+  animation:lantern-pulse .32s ease-in-out infinite alternate}
+.lantern-mote {bottom:-5px; background:var(--lantern-gold);color:var(--lantern-hot);
+  animation:lantern-lift var(--time) linear var(--delay) infinite}
+@keyframes lantern-lift {
+  0%,100%{opacity:0} 24%,67%{opacity:.95} 45%{opacity:.28}
+  33%{transform:translate(16px,-22vh)} 70%{transform:translate(-10px,-46vh)}
+  100%{transform:translate(9px,-66vh)}
+}
+.lantern-spark {width:3px;height:3px;background:currentColor;animation:lantern-burst 1.65s ease-out forwards}
+@keyframes lantern-burst {
+  0%{transform:translate(0,0)} 55%{transform:translate(var(--x),var(--y));opacity:.93}
+  100%{transform:translate(calc(1.16 * var(--x)),calc(var(--y) + 38px)) scale(.25);opacity:0}
+}
+.lantern-town {bottom:0;width:100%;height:100%}
+.lantern-reflection {inset:74% 0 0;background:radial-gradient(ellipse at bottom,#ff6a2829,transparent 72%)}
+.lantern-paused *, .lantern-paused *::after {animation-play-state:paused!important}
+@media(prefers-reduced-motion:reduce){
+  .lantern-scene *, .lantern-scene *::after {animation:none!important;transition:none!important}
+  .lantern-plane {transform:none!important}
+  .lantern-star {opacity:var(--high)}
+}
+.lantern-bloom {transform:translate(-50%,-50%);aspect-ratio:1;--low:.35;--high:.84;
+ animation:lantern-pulse var(--time) ease-in-out infinite alternate}
+.lantern-river {width:100%;height:9.5%;bottom:0;background:linear-gradient(#9c4755,#332247 30%,#091736);
+ border-top:2px solid #ffa558}
+.lantern-ripples {--low:.52;animation:lantern-pulse 2s ease-in-out infinite alternate}
+/* Vertical festival couplets with gold-edged scroll rods. */
+.lantern-couplet {
+  top:20%; transform:translateX(-50%); width:56px; height:52%; max-height:560px;
+  writing-mode:vertical-rl; text-orientation:upright; text-align:center;
+  font:bold 30px/56px STKaiti,KaiTi,serif;
+  letter-spacing:.28vh; color:var(--lantern-gold); text-shadow:0 2px 3px #650411;
+  background:linear-gradient(90deg,#810614,#c21b16 30%,#b61112 70%,#800614);
+  outline:1px solid #eda853;outline-offset:-4px;box-shadow:0 6px 18px #15021e88;
+}
+.lantern-couplet::before,.lantern-couplet::after {
+  content:"";position:absolute;left:-10%;width:120%;height:1.2vh;border-radius:3px;
+  background:linear-gradient(#ffe99a,#c17b28 60%,#813414);
+}
+.lantern-couplet::before {top:-.6vh}
+.lantern-couplet::after {bottom:-.6vh}
+
+/* v2.9.2 位置调整：对联只在内容卡两侧有足够空白时显示，窄屏隐藏不遮卡 */
+@media (max-width:1279px){.lantern-couplet{display:none!important}}
+@media (max-width:767px){.lantern-river{height:7%}}
+
+/* 内容区：宣纸面板浮在灯会上，z-index 在背景之上 */
+main.wrap{position:relative;z-index:1;background:rgba(255,253,247,.97);border:1px solid var(--gold-soft);border-radius:14px;
   box-shadow:0 10px 34px rgba(4,8,20,.42),0 2px 8px rgba(4,8,20,.3);
   margin-top:18px;margin-bottom:16px;padding:20px 22px 30px}
-.footer.wrap{background:rgba(255,253,247,.94);border:1px solid var(--gold-soft);border-radius:12px;
+.footer.wrap{position:relative;z-index:1;background:rgba(255,253,247,.94);border:1px solid var(--gold-soft);border-radius:12px;
   margin-bottom:118px;padding:12px 20px 16px;box-shadow:0 6px 20px rgba(4,8,20,.35)}
-.topbar{background:rgba(255,250,240,.97);box-shadow:0 3px 0 -2px rgba(255,250,240,.97),0 4px 0 -2px var(--gold-soft),0 8px 22px rgba(4,8,20,.35)}
+.topbar{z-index:10;background:rgba(255,250,240,.97);box-shadow:0 3px 0 -2px rgba(255,250,240,.97),0 4px 0 -2px var(--gold-soft),0 8px 22px rgba(4,8,20,.35)}
 @media (prefers-color-scheme:dark){
   main.wrap{background:rgba(28,25,21,.97)}
   .footer.wrap{background:rgba(28,25,21,.94)}
   .topbar{background:rgba(33,29,23,.97);box-shadow:0 3px 0 -2px rgba(33,29,23,.97),0 4px 0 -2px var(--gold-soft),0 8px 22px rgba(0,0,0,.5)}
 }
-/* 星星三层 */
-.lb-star{position:absolute;width:2px;height:2px;border-radius:50%;background:#dfe8ff;opacity:.35;
-  animation:lbTwinkle 3.4s ease-in-out infinite}
-.lb-star.mid{width:2.6px;height:2.6px;opacity:.55}
-.lb-star.big{width:3.6px;height:3.6px;background:#fff3d6;opacity:.9;
-  box-shadow:0 0 7px 1.5px rgba(255,236,190,.65)}
-@keyframes lbTwinkle{0%,100%{opacity:.18;transform:scale(.8)}50%{opacity:.95;transform:scale(1.15)}}
-/* 月亮 + 云 */
-.lb-moon{position:absolute;top:5.5%;right:7%;width:76px;height:76px;border-radius:50%;
-  background:radial-gradient(circle at 38% 34%,#fffbe9,#f7e3ac 58%,#eccd85);
-  box-shadow:0 0 34px 12px rgba(250,226,160,.34),0 0 90px 34px rgba(250,226,160,.13)}
-.lb-moon::after{content:"";position:absolute;inset:0;border-radius:50%;
-  background:radial-gradient(circle at 66% 62%,rgba(196,164,96,.28) 0 9%,transparent 10%),
-             radial-gradient(circle at 30% 70%,rgba(196,164,96,.22) 0 6%,transparent 7%),
-             radial-gradient(circle at 58% 26%,rgba(196,164,96,.2) 0 5%,transparent 6%)}
-.lb-cloud{position:absolute;border-radius:999px;filter:blur(7px);
-  background:radial-gradient(ellipse at center,rgba(214,224,246,.5),rgba(214,224,246,0) 70%)}
-.lb-cloud::before,.lb-cloud::after{content:"";position:absolute;border-radius:999px;
-  background:radial-gradient(ellipse at center,rgba(214,224,246,.45),rgba(214,224,246,0) 70%)}
-.lb-cloud.c1{width:230px;height:44px;top:4.6%;right:2.5%;animation:lbCloudMoon 46s ease-in-out infinite alternate}
-.lb-cloud.c1::before{width:140px;height:36px;left:34px;top:-14px}
-.lb-cloud.c1::after{width:110px;height:30px;right:26px;top:10px}
-.lb-cloud.c2{width:170px;height:34px;top:11%;right:13%;opacity:.75;animation:lbCloudMoon 58s ease-in-out infinite alternate-reverse}
-.lb-cloud.c2::before{width:100px;height:28px;left:26px;top:-10px}
-.lb-cloud.c3{width:300px;height:48px;top:9%;left:-4%;opacity:.5;animation:lbCloudDrift 84s linear infinite alternate}
-.lb-cloud.c3::before{width:170px;height:38px;left:52px;top:-15px}
-.lb-cloud.c4{width:220px;height:38px;top:21%;left:26%;opacity:.36;animation:lbCloudDrift 104s linear infinite alternate-reverse}
-.lb-cloud.c4::before{width:120px;height:30px;left:40px;top:-11px}
-@keyframes lbCloudMoon{from{transform:translateX(46px)}to{transform:translateX(-88px)}}
-@keyframes lbCloudDrift{from{transform:translateX(-30px)}to{transform:translateX(120px)}}
-/* 灯笼串三层 */
-.lb-string{position:absolute;inset:0}
-.lb-rope{position:absolute;top:0;left:0;right:0;height:120px}
-.lb-rope svg{width:100%;height:100%;display:block}
-.lb-lantern{position:absolute;transform:translateX(-50%);transform-origin:50% -14px;
-  animation:lbSway 6s ease-in-out infinite;will-change:transform}
-.lb-lantern svg{width:100%;height:auto;display:block;overflow:visible}
-.lb-halo{position:absolute;left:50%;top:34%;width:190%;padding-top:190%;border-radius:50%;
-  transform:translate(-50%,-50%);pointer-events:none;
-  background:radial-gradient(circle,rgba(255,186,92,.42) 0%,rgba(255,150,70,.16) 42%,transparent 68%);
-  animation:lbBreathe 3.8s ease-in-out infinite}
-.lb-string.far .lb-halo{opacity:.55}
-.lb-string.near .lb-halo{opacity:1}
-@keyframes lbSway{0%,100%{transform:translateX(-50%) rotate(var(--sway,2.4deg))}
-  50%{transform:translateX(-50%) rotate(calc(var(--sway,2.4deg) * -1))}}
-@keyframes lbBreathe{0%,100%{opacity:.62;transform:translate(-50%,-50%) scale(.94)}
-  50%{opacity:1;transform:translate(-50%,-50%) scale(1.06)}}
-/* 穗子摆动延迟（与灯身错相位） */
-.lb-tassel{transform-origin:32px 70px;animation:lbTassel 6s ease-in-out infinite;animation-delay:-1.15s}
-@keyframes lbTassel{0%,100%{transform:rotate(3.2deg)}50%{transform:rotate(-3.2deg)}}
-/* 屋檐剪影 + 暖光投檐 + 窗光 */
-.lb-eaves{position:absolute;left:0;right:0;bottom:26px;height:190px}
-.lb-eaves svg{position:absolute;bottom:0;left:0;width:100%;height:100%}
-.lb-eave-glow{position:absolute;bottom:56px;width:340px;height:120px;border-radius:50%;
-  filter:blur(26px);pointer-events:none;
-  background:radial-gradient(ellipse,rgba(255,172,84,.34),transparent 68%);
-  animation:lbBreathe 5.2s ease-in-out infinite}
-.lb-eave-glow.g1{left:3%}.lb-eave-glow.g2{left:38%;animation-delay:-2s}.lb-eave-glow.g3{right:3%;animation-delay:-3.4s}
-.lb-window{position:absolute;bottom:20px;width:26px;height:34px;border-radius:3px;
-  background:linear-gradient(180deg,#ffd98c,#f2a952);
-  box-shadow:0 0 18px 5px rgba(255,190,100,.4);opacity:.88;
-  animation:lbWindow 4.4s ease-in-out infinite}
-.lb-window::after{content:"";position:absolute;inset:0;
-  background:linear-gradient(90deg,transparent 46%,rgba(90,50,16,.55) 46% 54%,transparent 54%),
-             linear-gradient(0deg,transparent 46%,rgba(90,50,16,.55) 46% 54%,transparent 54%)}
-@keyframes lbWindow{0%,100%{opacity:.72}50%{opacity:.98}}
-/* 水面倒影 */
-.lb-water{position:absolute;left:0;right:0;bottom:0;height:30px;overflow:hidden;
-  background:linear-gradient(180deg,rgba(16,24,46,.25),#0a1122 78%)}
-.lb-streak{position:absolute;height:2.4px;border-radius:999px;opacity:.4;
-  background:linear-gradient(90deg,transparent,rgba(255,205,130,.85),transparent);
-  animation:lbShimmer 3.4s ease-in-out infinite}
-.lb-streak.red{background:linear-gradient(90deg,transparent,rgba(255,130,96,.8),transparent)}
-@keyframes lbShimmer{0%,100%{opacity:.14;transform:scaleX(.72)}50%{opacity:.62;transform:scaleX(1.12)}}
-/* 金色光点拖尾上浮 */
-.lb-sparks,.lb-sky{position:absolute;inset:0}
-.lb-spark{position:absolute;bottom:-3%;border-radius:50%;background:#ffd98c;
-  box-shadow:0 0 8px 2px rgba(255,200,110,.55);opacity:0;
-  animation:lbSparkRise 12s linear infinite;will-change:transform,opacity}
-.lb-spark::after{content:"";position:absolute;left:50%;top:100%;width:2px;height:26px;
-  transform:translateX(-50%);border-radius:999px;
-  background:linear-gradient(180deg,rgba(255,205,130,.55),transparent)}
-@keyframes lbSparkRise{
-  0%{transform:translate3d(0,0,0);opacity:0}
-  9%{opacity:.9}
-  55%{transform:translate3d(calc(var(--drift,20px) * .6),-52vh,0);opacity:.75}
-  100%{transform:translate3d(var(--drift,20px),-104vh,0);opacity:0}}
-/* 孔明灯：升起摇晃、缩小淡出 */
-.lb-kongming{position:absolute;bottom:-16%;opacity:0;will-change:transform,opacity;
-  filter:drop-shadow(0 0 22px rgba(255,190,100,.65));
-  animation:lbKongming 32s linear forwards}
-.lb-kongming svg{width:100%;height:auto;display:block;overflow:visible}
-.lb-kongming-flame{animation:lbFlame .9s ease-in-out infinite;transform-origin:30px 63px}
-@keyframes lbFlame{0%,100%{opacity:.65;transform:scale(.88)}50%{opacity:1;transform:scale(1.14)}}
-@keyframes lbKongming{
-  0%{transform:translate3d(0,0,0) rotate(1.6deg) scale(1);opacity:0}
-  6%{opacity:.96}
-  26%{transform:translate3d(calc(var(--drift,40px) * .35),-30vh,0) rotate(-2.2deg) scale(.9)}
-  52%{transform:translate3d(calc(var(--drift,40px) * .62),-56vh,0) rotate(2deg) scale(.76)}
-  78%{transform:translate3d(calc(var(--drift,40px) * .86),-80vh,0) rotate(-1.6deg) scale(.6);opacity:.72}
-  100%{transform:translate3d(var(--drift,40px),-106vh,0) rotate(1.2deg) scale(.46);opacity:0}}
-/* 烟花小绽放 */
-.lb-firework{position:absolute;width:0;height:0}
-.lb-fw-dot{position:absolute;width:4px;height:4px;margin:-2px;border-radius:50%;opacity:0;
-  box-shadow:0 0 7px 1px currentColor;animation:lbFw 2.1s ease-out forwards}
-@keyframes lbFw{
-  0%{transform:translate(0,0) scale(1);opacity:0}
-  10%{opacity:.95}
-  62%{opacity:.7}
-  100%{transform:translate(var(--dx),var(--dy)) scale(.35);opacity:0}}
-/* 移动端减量：近层灯笼缩小、月亮缩小、内容面板贴边 */
 @media (max-width:760px){
-  .lb-moon{width:52px;height:52px;top:4%;right:6%}
-  .lb-cloud.c3,.lb-cloud.c4{display:none}
   main.wrap{margin:12px 8px 12px;padding:16px 14px 24px;border-radius:12px}
   .footer.wrap{margin:0 8px 104px}
-  .lb-eaves{height:138px}
-  .lb-window{width:19px;height:25px;bottom:14px}
-  .lb-eave-glow{width:200px;height:84px}
-}
-/* reduced-motion：全部动画关闭，保留静态灯会 */
-@media (prefers-reduced-motion:reduce){
-  #lantern-bg *,#lantern-bg *::before,#lantern-bg *::after{animation:none!important}
-  .lb-spark,.lb-kongming,.lb-firework{display:none}
 }

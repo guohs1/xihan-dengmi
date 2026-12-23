@@ -1,275 +1,284 @@
-/* 溪寒灯谜 v2.9.0 — 动态元宵灯会背景（纯原生 JS + CSS/SVG，无图片无库）
-   分层：远/中/近三层灯笼串（线绳弧线下垂）+ 星空分层闪烁 + 月亮云层飘移
-   + 孔明灯缓升 + 金色光点拖尾 + 偶尔小烟花 + 屋檐剪影暖光 + 水面倒影微光
-   性能：只动 transform/opacity；元素克制；移动端减量；reduced-motion 全关；
-   页面不可见时暂停生成与动画。背景层 fixed / z-index:-1 / pointer-events:none。 */
-(function () {
-  "use strict";
-  var root = document.getElementById("lantern-bg");
-  if (!root) return;
-  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var mobile = window.matchMedia("(max-width: 760px)").matches;
-  var rnd = function (a, b) { return a + Math.random() * (b - a); };
-  var pick = function (arr) { return arr[Math.floor(Math.random() * arr.length)]; };
-  function el(cls, parent) {
-    var d = document.createElement("div");
-    if (cls) d.className = cls;
-    if (parent) parent.appendChild(d);
-    return d;
+/* v2.9.2 动态元宵灯会背景（融合外部 Integration.md 代码，位置已调整不遮内容）
+   月亮右上缩小 / 灯笼串缩小上提 / 对联仅≥1280px两侧空白 / 烟花孔明灯靠边上空 */
+(() => {
+  'use strict';
+  const scene = document.querySelector('.lantern-scene');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const random = (a,b) => a + Math.random() * (b-a);
+  const seconds = (a,b) => random(a,b) + 's';
+  const repeat = (count,fn) => Array.from({length:count},(_,i)=>fn(i)).join('');
+  const svg = (box,art) => `<svg viewBox="${box}" xmlns="http://www.w3.org/2000/svg">${art}</svg>`;
+  function add(parent,name,style='',html='') {
+    const el = document.createElement('div');
+    el.className = 'lantern-' + name;
+    el.style.cssText = style;
+    el.innerHTML = html;
+    parent.append(el);
+    return el;
   }
 
-  /* ---------- 星星：大小/亮度三层，闪烁节奏错开 ---------- */
-  var starLayer = el("lb-stars lb-par", root);
-  starLayer.dataset.depth = "4";
-  var starCount = mobile ? 42 : 96;
-  for (var i = 0; i < starCount; i++) {
-    var tier = Math.random();
-    var s = el("lb-star" + (tier > 0.86 ? " big" : tier > 0.55 ? " mid" : ""), starLayer);
-    s.style.left = rnd(0, 100) + "%";
-    s.style.top = rnd(0, 62) + "%";
-    s.style.animationDuration = rnd(2.2, 5.5).toFixed(2) + "s";
-    s.style.animationDelay = (-rnd(0, 6)).toFixed(2) + "s";
-  }
+  // Reuse the ribbed silk, engraved fittings and tassel across all three depths.
+  const artwork = `<svg width="0" height="0"><defs>
+    <radialGradient id="lantern-silk" r="53%">
+      <stop stop-color="var(--lantern-hot)"/><stop offset=".63" stop-color="var(--lantern-red)"/>
+      <stop offset="1" stop-color="var(--lantern-edge)"/>
+    </radialGradient>
+    <radialGradient id="lantern-core">
+      <stop stop-color="#ffda47" stop-opacity=".55"/><stop offset="1" stop-color="#ff8e16" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lantern-metal">
+      <stop stop-color="var(--lantern-brass)"/><stop offset=".4" stop-color="#fff1a3"/>
+      <stop offset=".67" stop-color="var(--lantern-gold)"/><stop offset="1" stop-color="var(--lantern-brass)"/>
+    </linearGradient>
+    <g id="lantern-lamp">
+      <path d="M50 32V9a5 5 0 1 1 5-5" fill="none" stroke="var(--lantern-gold)" stroke-width="1.8"/>
+      <ellipse cx="50" cy="73" rx="50" ry="43" fill="url(#lantern-silk)" stroke="#ff8040"/>
+      <g fill="none" stroke="#780011" stroke-opacity=".43" stroke-width="1.6">
+        ${[15,30,42].map(r=>`<ellipse cx="50" cy="73" rx="${r}" ry="43"/>`).join('')}
+      </g>
+      <g id="lantern-fitting">
+        <path d="M16 42Q50 29 84 42M12 46Q50 32 88 46" stroke="var(--lantern-gold)" fill="none" stroke-width="1.5"/>
+        <rect x="30" y="26" width="40" height="10" rx="3" fill="url(#lantern-metal)"/>
+        <path d="M31 30H69" stroke="#98341a" stroke-width="2"/>
+      </g>
+      <use href="#lantern-fitting" transform="translate(0 146) scale(1 -1)"/>
+      <circle cx="50" cy="121" r="3" fill="var(--lantern-gold)"/>
+    </g>
+    <g id="lantern-fringe" fill="url(#lantern-metal)">
+      <path d="M9 0h2v17H9zM6 15h8l4 36-4-2-1 4-3-5-2 5-2-4-4 2z"/>
+      <circle cx="10" cy="10" r="5"/><path d="M5 19h10" stroke="var(--lantern-red)" stroke-width="3"/>
+    </g>
+  </defs></svg>`;
 
-  /* ---------- 月亮 + 云层（云飘移遮月） ---------- */
-  var moonLayer = el("lb-moonwrap lb-par", root);
-  moonLayer.dataset.depth = "7";
-  el("lb-moon", moonLayer);
-  el("lb-cloud c1", moonLayer);
-  el("lb-cloud c2", moonLayer);
-  var cloudFar = el("lb-clouds lb-par", root);
-  cloudFar.dataset.depth = "5";
-  el("lb-cloud c3", cloudFar);
-  el("lb-cloud c4", cloudFar);
-
-  /* ---------- 灯笼 SVG：灯身竖纹 + 鎏金盖 + 穗子 + 灯字 ---------- */
-  var CHARS = ["谜", "福", "春", "元宵", "灯", "喜"];
-  function lanternSVG(ch) {
-    var fs = ch.length > 1 ? 15 : 21;
-    return '<svg viewBox="0 0 64 96" aria-hidden="true">' +
-      '<line x1="32" y1="0" x2="32" y2="14" stroke="#c9a24d" stroke-width="1.6"/>' +
-      '<rect x="21" y="13" width="22" height="6" rx="2" fill="#b08a2e"/>' +
-      '<ellipse cx="32" cy="42" rx="29" ry="24" fill="#b23324"/>' +
-      '<ellipse cx="32" cy="42" rx="29" ry="24" fill="url(#lbGlowGrad)"/>' +
-      '<path d="M12 25 Q5 42 12 59 M20 20 Q14 42 20 64 M44 20 Q50 42 44 64 M52 25 Q59 42 52 59 M32 18 L32 66" fill="none" stroke="#e8956d" stroke-width="1.3" opacity=".75"/>' +
-      '<ellipse cx="32" cy="42" rx="13" ry="10.5" fill="#f6c453" opacity=".28"/>' +
-      '<text x="32" y="' + (42 + fs * 0.36) + '" text-anchor="middle" font-size="' + fs +
-        '" fill="#ffe9b8" font-family="Songti SC,SimSun,serif" font-weight="700">' + ch + "</text>" +
-      '<rect x="21" y="65" width="22" height="6" rx="2" fill="#b08a2e"/>' +
-      '<g class="lb-tassel"><path d="M24 71 L22 90 M28 71 L27 93 M32 71 L32 95 M36 71 L37 93 M40 71 L42 90" stroke="#d9a441" stroke-width="1.7" stroke-linecap="round"/>' +
-      '<circle cx="32" cy="72" r="2.4" fill="#c0392b"/></g></svg>';
-  }
-  /* 共享渐变 defs（灯身中心暖光） */
-  var defs = document.createElement("div");
-  defs.innerHTML = '<svg width="0" height="0" style="position:absolute"><defs>' +
-    '<radialGradient id="lbGlowGrad" cx="50%" cy="46%" r="62%">' +
-    '<stop offset="0%" stop-color="#ffd97a" stop-opacity=".55"/>' +
-    '<stop offset="55%" stop-color="#f08a4b" stop-opacity=".18"/>' +
-    '<stop offset="100%" stop-color="#7c1d12" stop-opacity=".35"/>' +
-    "</radialGradient></defs></svg>";
-  root.appendChild(defs);
-
-  /* 一串灯笼：线绳为下垂弧线（SVG path），灯笼沿弧线挂，绳长随弧度 */
-  function lanternString(layerCls, depth, count, size, topBase, sag, swayDeg, blur, opacity, chars) {
-    var layer = el("lb-string " + layerCls + " lb-par", root);
-    layer.dataset.depth = depth;
-    layer.style.opacity = opacity;
-    if (blur) layer.style.filter = "blur(" + blur + "px)";
-    /* 线绳弧线：两端高、中间垂 */
-    var rope = document.createElement("div");
-    rope.className = "lb-rope";
-    rope.innerHTML = '<svg viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">' +
-      '<path d="M-10 ' + (topBase * 2) + " Q 500 " + (topBase * 2 + sag * 2.4) + " 1010 " + (topBase * 2) +
-      '" fill="none" stroke="rgba(201,162,77,.55)" stroke-width="1.6"/></svg>';
-    layer.appendChild(rope);
-    var lanterns = [];
-    for (var k = 0; k < count; k++) {
-      var t = count === 1 ? 0.5 : k / (count - 1);
-      var x = 3 + t * 94;
-      /* 二次贝塞尔弧线 y：中间最垂 */
-      var sagY = sag * (1 - Math.pow(2 * t - 1, 2));
-      var item = el("lb-lantern", layer);
-      var sz = size * rnd(0.88, 1.12);
-      item.style.left = x + "%";
-      item.style.top = (topBase + sagY) + "px";
-      item.style.width = sz + "px";
-      item.style.setProperty("--sway", (swayDeg * rnd(0.8, 1.2)).toFixed(2) + "deg");
-      item.style.animationDuration = rnd(4.6, 7.2).toFixed(2) + "s";
-      item.style.animationDelay = (-rnd(0, 7)).toFixed(2) + "s";
-      el("lb-halo", item).style.animationDelay = (-rnd(0, 4)).toFixed(2) + "s";
-      var body = el("lb-lantern-body", item);
-      body.innerHTML = lanternSVG(chars[k % chars.length]);
-      lanterns.push(body);
-    }
-    return lanterns;
-  }
-
-  /* 三层：远（小、虚、摆幅小）/ 中 / 近（大、实、摆幅大，两侧为主避开内容区） */
-  var allBodies = [];
-  allBodies = allBodies.concat(lanternString("far", 5, mobile ? 5 : 9, mobile ? 30 : 38, 6, 26, 1.4, 0.7, 0.55,
-    ["谜", "福", "春", "灯", "喜", "谜", "福", "春", "灯"]));
-  allBodies = allBodies.concat(lanternString("mid", 10, mobile ? 4 : 7, mobile ? 44 : 58, 26, 40, 2.4, 0.25, 0.85,
-    ["福", "谜", "元宵", "春", "谜", "福", "灯"]));
-  /* 近层只挂两侧大灯笼，不挡中间内容 */
-  (function nearLayer() {
-    var layer = el("lb-string near lb-par", root);
-    layer.dataset.depth = "18";
-    var spots = mobile
-      ? [{ x: 1.5, top: 64, size: 62 }, { x: 90, top: 58, size: 56 }]
-      : [{ x: 1.2, top: 92, size: 104 }, { x: 7.5, top: 150, size: 76 },
-         { x: 91.5, top: 84, size: 98 }, { x: 85.5, top: 158, size: 70 }];
-    var chars = ["谜", "元宵", "福", "春"];
-    spots.forEach(function (sp, idx) {
-      var item = el("lb-lantern", layer);
-      item.style.left = sp.x + "%";
-      item.style.top = sp.top + "px";
-      item.style.width = sp.size + "px";
-      item.style.setProperty("--sway", "3.4deg");
-      item.style.animationDuration = rnd(5.4, 7.6).toFixed(2) + "s";
-      item.style.animationDelay = (-rnd(0, 7)).toFixed(2) + "s";
-      el("lb-halo", item);
-      var body = el("lb-lantern-body", item);
-      body.innerHTML = lanternSVG(chars[idx % chars.length]);
-      allBodies.push(body);
+  let w,h,mobile,stars,lamps,air,serial;
+  function sky() {
+    stars = add(scene,'plane');
+    // Each size band has a separate brightness range and independent clocks.
+    [95,40,10].forEach((count,layer)=>{
+      for(let i=0;i<Math.ceil(count*(mobile ? .42 : 1));i++){
+        const d = random(.7,1.5)+layer*.84;
+        add(stars,'star'+(layer===2?' lantern-bright':''),
+          `left:${random(0,100)}%;top:${random(0,68)}%;width:${d}px;height:${d}px;
+           --low:${random(.09,.29)};--high:${random(.38,.59)+layer*.2};
+           --time:${seconds(1.4,4.9)};--delay:${seconds(-10,0)}`);
+      }
     });
-  })();
-
-  /* 灯字轮换：每盏错峰淡换 谜/福/春/元宵… */
-  if (!reduced) {
-    allBodies.forEach(function (body, idx) {
-      var text = body.querySelector("text");
-      if (!text) return;
-      var cur = CHARS.indexOf(text.textContent);
-      setInterval(function () {
-        if (document.hidden) return;
-        cur = (cur + 1) % CHARS.length;
-        text.style.transition = "opacity .6s";
-        text.style.opacity = "0";
-        setTimeout(function () {
-          text.textContent = CHARS[cur];
-          text.setAttribute("font-size", CHARS[cur].length > 1 ? 15 : 21);
-          text.style.opacity = "1";
-        }, 620);
-      }, 9000 + idx * 1700);
+    add(scene,'moon','',svg('0 0 100 100',`<g fill="#ce954c" opacity=".105">
+      <path d="M10 44Q10 24 32 12L37 23 28 29Q43 34 32 45L21 43 18 54Z"/>
+      <path d="M57 79Q64 68 72 68L77 57 91 55Q88 79 61 88Z"/>
+      <circle cx="43" cy="54" r="6"/><circle cx="52" cy="69" r="3"/></g>`));
+    [[72,8,72,-32],[80,13,94,-64],[2,16,83,-25]].forEach(([x,y,t,d])=>{
+      scene.insertAdjacentHTML('beforeend',svg('0 0 400 62',`
+        <path fill="currentColor" d="M0 47Q47 42 89 42Q102 27 130 35C158 0 206 2 225 31Q266 12 288 38L400 44Q321 49 0 47"/>
+        <path stroke="currentColor" d="M68 53H324M107 59H204"/>`));
+      const cloud = scene.lastElementChild;
+      cloud.classList.add('lantern-cloud');
+      cloud.style.cssText = `left:${x}%;top:${mobile ? Math.max(4,y-4) : y}%;opacity:.23;--time:${t}s;--delay:${d}s`;
     });
+    air = add(scene,'plane');
   }
 
-  /* ---------- 屋檐剪影 + 暖光投檐 + 窗光 ---------- */
-  var eaves = el("lb-eaves lb-par", root);
-  eaves.dataset.depth = "6";
-  eaves.innerHTML =
-    '<div class="lb-eave-glow g1"></div><div class="lb-eave-glow g2"></div><div class="lb-eave-glow g3"></div>' +
-    '<svg viewBox="0 0 1440 190" preserveAspectRatio="xMidYMax slice" aria-hidden="true">' +
-    /* 远山 */
-    '<path d="M0 150 L180 96 L340 138 L520 84 L720 132 L920 78 L1120 126 L1290 92 L1440 140 L1440 190 L0 190 Z" fill="#141c33" opacity=".8"/>' +
-    /* 主屋檐：飞檐翘角 + 瓦垄 */
-    '<path d="M60 190 L60 150 L150 150 Q120 128 84 122 Q150 118 210 104 L470 78 Q720 60 970 78 L1230 104 Q1290 118 1356 122 Q1320 128 1290 150 L1380 150 L1380 190 Z" fill="#0d1326"/>' +
-    '<path d="M210 104 L470 78 Q720 60 970 78 L1230 104" fill="none" stroke="#2c3a5e" stroke-width="3"/>' +
-    '<path d="M300 96 L300 150 M420 84 L420 150 M540 76 L540 150 M660 70 L660 150 M780 70 L780 150 M900 76 L900 150 M1020 84 L1020 150 M1140 96 L1140 150" stroke="#1a2440" stroke-width="5"/>' +
-    /* 脊兽与正脊 */
-    '<rect x="560" y="52" width="320" height="12" rx="5" fill="#0d1326"/>' +
-    '<circle cx="560" cy="52" r="9" fill="#0d1326"/><circle cx="880" cy="52" r="9" fill="#0d1326"/>' +
-    /* 两侧小亭 */
-    '<path d="M0 190 L0 158 L96 158 Q70 140 40 136 Q96 130 140 118 L236 118 Q280 130 336 136 Q306 140 280 158 L360 158 L360 190 Z" fill="#0a0f20" opacity=".92" transform="translate(-70,26) scale(.82)"/>' +
-    '<path d="M0 190 L0 158 L96 158 Q70 140 40 136 Q96 130 140 118 L236 118 Q280 130 336 136 Q306 140 280 158 L360 158 L360 190 Z" fill="#0a0f20" opacity=".92" transform="translate(1130,26) scale(.82)"/>' +
-    "</svg>" +
-    /* 窗光：暖黄小窗，呼吸明暗 */
-    '<div class="lb-window" style="left:16%"></div><div class="lb-window" style="left:27%;animation-delay:-1.6s"></div>' +
-    '<div class="lb-window" style="left:70%;animation-delay:-.8s"></div><div class="lb-window" style="left:81%;animation-delay:-2.4s"></div>';
-
-  /* ---------- 水面倒影微光 ---------- */
-  var water = el("lb-water", root);
-  var streakCount = mobile ? 10 : 20;
-  for (var w = 0; w < streakCount; w++) {
-    var st = el("lb-streak", water);
-    st.style.left = rnd(1, 98) + "%";
-    st.style.width = rnd(14, 46).toFixed(0) + "px";
-    st.style.top = rnd(2, 20).toFixed(0) + "px";
-    st.style.animationDuration = rnd(2.4, 4.6).toFixed(2) + "s";
-    st.style.animationDelay = (-rnd(0, 4)).toFixed(2) + "s";
-    if (Math.random() > 0.6) st.classList.add("red");
+  function hang(x,y,size,depth) {
+    const character = (depth==='far'?'吉祥如意':mobile?'元宵快乐':'花好月圆万家团圆')[serial++%(depth==='far'||mobile?4:8)];
+    const el = add(lamps,'hang lantern-'+depth,
+      `left:${x-size/2}px;top:${y}px;font-size:${size}px;--period:${seconds(3.6,6.7)};
+       --phase:${seconds(-8,0)};--time:${seconds(1.5,3)};--angle:${random(3,8)}deg`,
+      '<div class="lantern-halo"></div>'+svg('0 0 100 122',`
+        <use href="#lantern-lamp"/>
+        <ellipse class="lantern-core" cx="50" cy="73" rx="47" ry="42" fill="url(#lantern-core)"/>
+        <text x="50" y="91" text-anchor="middle" font-size="55" font-weight="bold"
+          font-family="STKaiti,KaiTi,Kaiti SC,DFKai-SB,serif" fill="var(--lantern-gold)"
+          stroke="#9b3013" stroke-width="2" paint-order="stroke">${character}</text>`)+
+      svg('0 0 20 53','<use href="#lantern-fringe"/>'));
+    el.lastElementChild.classList.add('lantern-tail');
   }
 
-  if (reduced) return; /* 以下动态生成全部关闭，静态灯会保留 */
-
-  /* ---------- 金色光点（带拖尾）上浮 ---------- */
-  var sparkLayer = el("lb-sparks", root);
-  var sparkCount = mobile ? 12 : 24;
-  for (var p = 0; p < sparkCount; p++) {
-    var sp2 = el("lb-spark", sparkLayer);
-    sp2.style.left = rnd(0, 100) + "%";
-    sp2.style.setProperty("--drift", rnd(-46, 46).toFixed(0) + "px");
-    sp2.style.animationDuration = rnd(9, 17).toFixed(2) + "s";
-    sp2.style.animationDelay = (-rnd(0, 17)).toFixed(2) + "s";
-    var szp = rnd(2.4, 4.6);
-    sp2.style.width = szp + "px"; sp2.style.height = szp + "px";
-  }
-
-  /* ---------- 孔明灯：缓升、摇晃、缩小淡出 ---------- */
-  var skyLayer = el("lb-sky", root);
-  var kongmingAlive = 0;
-  function spawnKongming() {
-    if (document.hidden || kongmingAlive >= 3) return;
-    kongmingAlive++;
-    var k = el("lb-kongming", skyLayer);
-    var size = rnd(30, 52);
-    k.style.left = rnd(4, 92) + "%";
-    k.style.width = size + "px";
-    k.style.setProperty("--drift", rnd(-90, 90).toFixed(0) + "px");
-    k.style.animationDuration = rnd(26, 40).toFixed(1) + "s";
-    k.innerHTML = '<svg viewBox="0 0 60 78" aria-hidden="true">' +
-      '<path d="M14 8 Q30 0 46 8 L50 44 Q50 58 38 64 L22 64 Q10 58 10 44 Z" fill="#f3d9a4"/>' +
-      '<path d="M14 8 Q30 0 46 8 L50 44 Q50 58 38 64 L22 64 Q10 58 10 44 Z" fill="url(#lbGlowGrad)"/>' +
-      '<path d="M20 6 Q16 34 20 62 M40 6 Q44 34 40 62 M30 3 L30 64" fill="none" stroke="#d9a441" stroke-width="1.2" opacity=".7"/>' +
-      '<ellipse cx="30" cy="66" rx="9" ry="3.4" fill="#8c5a1e"/>' +
-      '<circle cx="30" cy="63" r="4.6" fill="#ffca6a" class="lb-kongming-flame"/></svg>';
-    k.addEventListener("animationend", function () { k.remove(); kongmingAlive--; });
-  }
-  setTimeout(spawnKongming, 2600);
-  setInterval(spawnKongming, mobile ? 17000 : 12000);
-
-  /* ---------- 烟花小绽放（克制：小、淡、偶尔） ---------- */
-  function spawnFirework() {
-    if (document.hidden) return;
-    var fw = el("lb-firework", skyLayer);
-    fw.style.left = pick([rnd(6, 26), rnd(72, 94)]) + "%";
-    fw.style.top = rnd(8, 30) + "%";
-    var color = pick(["#f6c453", "#e88a6d", "#a8c8ec", "#f2d5a0"]);
-    var n = mobile ? 10 : 16;
-    for (var j = 0; j < n; j++) {
-      var dot = el("lb-fw-dot", fw);
-      var ang = (j / n) * Math.PI * 2 + rnd(-0.12, 0.12);
-      var dist = rnd(34, 62);
-      dot.style.background = color;
-      dot.style.setProperty("--dx", (Math.cos(ang) * dist).toFixed(1) + "px");
-      dot.style.setProperty("--dy", (Math.sin(ang) * dist + 16).toFixed(1) + "px");
-      dot.style.animationDelay = rnd(0, 0.12).toFixed(2) + "s";
+  function garlands() {
+    lamps = add(scene,'plane');
+    serial=0;
+    const size = Math.min(w*(mobile ? .1 : .044),h*.082);
+    let paths='';
+    // Sample a scaled catenary. Use the same function for the hooks and wire.
+    for(const near of [false,true]){
+      const n = mobile ? (near?4:6) : (near?8:14);
+      const y = u => size*((near?.5:.16) -
+        (near?.72:.26)*(Math.cosh((u-.5)*2.8)-1)/(Math.cosh(1.4)-1));
+      paths += '<path d="'+repeat(101,i=>{
+        const u=i/96-2/96;
+        return (i?'L':'M')+u*w+' '+y(u);
+      })+'"/>';
+      serial=0;
+      for(let i=0;i<n;i++){
+        const u=(i+.5)/n;
+        hang(u*w,y(u),size*(near?(i%2 ? .81 : 1):.43),near?(i%2?'mid':'near'):'far');
+      }
     }
-    setTimeout(function () { fw.remove(); }, 2400);
+    if(w>=1280){
+      // Couplets sit in the blank margin beside the 1020px content card, never over it.
+      const gap=(w-1052)/2, cw=Math.min(58,gap-28), cx=Math.min(64,gap/2);
+      for(const [side,verse] of [['right','灯海映红千里月'],['left','元宵煮沸万家春']]){
+        const x=side==='right'?w-cx:cx;
+        paths+=`<path d="M${x} 0V${h*.2}"/>`;
+        const scroll=add(lamps,'couplet',
+          `left:${x}px;width:${cw}px;font-size:${Math.round(cw*.52)}px;line-height:${cw}px`);
+        scroll.lang='zh-CN';
+        scroll.textContent=verse;
+      }
+    }
+    lamps.insertAdjacentHTML('afterbegin',`<svg width="104%" height="100%" style="left:-2%" overflow="visible">
+      <g transform="translate(${w*.02} 0)" fill="none" stroke="var(--lantern-wire)" stroke-width="3">${paths}</g>
+      <g transform="translate(${w*.02} -1)" fill="none" stroke="#d29243" opacity=".7">${paths}</g></svg>`);
   }
-  (function fireworkLoop() {
-    setTimeout(function () { spawnFirework(); fireworkLoop(); }, rnd(16000, 30000));
-  })();
 
-  /* ---------- 鼠标视差（轻微，rAF 节流；触屏不启用） ---------- */
-  if (window.matchMedia("(pointer: fine)").matches) {
-    var layers = root.querySelectorAll(".lb-par");
-    var tx = 0, ty = 0, raf = null;
-    window.addEventListener("mousemove", function (e) {
-      tx = e.clientX / window.innerWidth - 0.5;
-      ty = e.clientY / window.innerHeight - 0.5;
-      if (!raf) raf = requestAnimationFrame(function () {
-        raf = null;
-        layers.forEach(function (layer) {
-          var d = parseFloat(layer.dataset.depth || 0);
-          layer.style.transform = "translate3d(" + (-tx * d).toFixed(1) + "px," + (-ty * d * 0.55).toFixed(1) + "px,0)";
-        });
+// Dotted chrysanthemum fireworks behind the drifting lanterns.
+  function festival(){
+    const points = [[9,20,.8,'#ffd288'],[16,13,.4,'#ff9184'],[90,24,.6,'#ff9980']];
+    for(const [x,y,k,color] of points){
+      const size=Math.min(w*.2,h*.28)*k;
+      const rays=repeat(42,i=>{
+        const a=i*Math.PI/21,r=random(60,97);
+        return `M0 0Q${Math.cos(a)*r*.55} ${Math.sin(a)*r*.55-6} ${Math.cos(a)*r} ${Math.sin(a)*r+12}`;
       });
-    }, { passive: true });
+      add(scene,'bloom',`left:${x}%;top:${y}%;width:${size}px;color:${color};--time:${seconds(2,4)}`,
+        svg('-110 -110 220 220',`<path fill="none" stroke="currentColor" d="${rays}" stroke-dasharray="1 5" stroke-linecap="round" stroke-width="1.35"/>
+        <path fill="none" stroke="currentColor" d="${rays}" opacity=".49" stroke-width=".6"/>`));
+    }
   }
 
-  /* 页面不可见：暂停 CSS 动画省电 */
-  document.addEventListener("visibilitychange", function () {
-    root.classList.toggle("lb-paused", document.hidden);
+  // Broken strokes of window light and floating folded-paper lotus lamps.
+  function river(){
+    const span=1000*w/h;
+    const glints=repeat(24,i=>{
+      const x=span*(i+.5)/24;
+      return `<path stroke="${i%3?'#ff974c':'#ff4762'}" stroke-width="2" opacity=".63" d="${repeat(15,j=>
+        `M${x+random(-10,10)-j*.75} ${j*random(6,10)}h${random(4,18)+j}`)}"/>`;
+    });
+    const lotus=`<g id="lantern-lotus">
+      <ellipse cy="6" rx="70" ry="22" fill="url(#lantern-light)"/>
+      <path fill="#ff4980" stroke="#ffa98b" d="M0 1Q-34 0 -42 -22Q-20 -24 0 -7Q20 -24 42 -22Q34 0 0 1"/>
+      <path fill="#ff865f" stroke="#ffe691" d="M0 0Q-24 -4 -22 -32Q0 -23 0 -8Q0 -23 22 -32Q24 -4 0 0"/>
+      <path fill="#fff99f" d="M0 -8Q-15 -18 1 -42Q14 -15 0 -8"/>
+      <path fill="#ff4061" stroke="#ffc275" d="M0 2Q-26 2 -33 -11L-10 -8L0 -21L10 -8L33 -11Q26 2 0 2"/>
+      <path stroke="#ffd886" d="M-15 7H15M-9 11H7M-11 15H10"/>
+    </g>`;
+    scene.insertAdjacentHTML('beforeend',svg(`0 0 ${span} 145`,`<defs>${lotus}</defs>
+      <g class="lantern-ripples">${glints}</g>
+      ${repeat(mobile?4:9,i=>`<use href="#lantern-lotus" transform="translate(${span*(i+.55)/(mobile?4:9)} ${[68,124,43,95][i%4]}) scale(${[.7,1.22,.44,.95][i%4]})"/>`)}`));
+    scene.lastElementChild.classList.add('lantern-river');
+  }
+
+  function town(){
+    // A common roof module, stacked into pagodas and staggered rows of houses.
+    const width = Math.max(740,900*w/h);
+    const building = (x,y,s,levels) => `<g transform="translate(${x} ${y}) scale(${s})">
+      <rect x="-91" width="182" height="520" fill="var(--lantern-roof)"/>
+      ${repeat(levels,i=>`<use href="#lantern-house" transform="translate(0 ${-i*78}) scale(${1-i*.12})"/>`)}
+      </g>`;
+    const row = (step,base,scale) => repeat(Math.ceil(width/step)+2,i=>
+      building(step*i,base+random(-17,22),scale*random(.9,1.2),1));
+    scene.insertAdjacentHTML('beforeend',svg(`0 0 ${width} 900`,`
+      <defs>
+        <radialGradient id="lantern-light"><stop stop-color="#ff832a" stop-opacity=".5"/>
+          <stop offset="1" stop-color="#ff681b" stop-opacity="0"/></radialGradient>
+        <g id="lantern-house">
+          <path fill="var(--lantern-roof)" d="M-90 -8H90V80H-90Z"/>
+          <ellipse cy="30" rx="112" ry="56" fill="url(#lantern-light)"/>
+          <path d="M-120 -17v29M120 -17v29" stroke="#ffbf56" stroke-width="2"/>
+          ${[-120,120].map(x=>`<ellipse cx="${x}" cy="6" rx="28" ry="32" fill="url(#lantern-light)"/><ellipse cx="${x}" cy="6" rx="9" ry="12" fill="#ff4020"/><ellipse cx="${x}" cy="6" rx="4" ry="10" fill="#ffad35"/>`).join('')}
+          <path fill="var(--lantern-window)" d="${repeat(9,i=>'M'+(i*18-78)+' 15h12v25h-12Z')}"/>
+          <path stroke="var(--lantern-roof)" stroke-width="2" d="M-82 23H82M-82 37H82${repeat(9,i=>'M'+(i*18-72)+' 14v27')}"/>
+          <path stroke="var(--lantern-tile)" stroke-width="4" d="M-104 5H104M-100 46H100"/>
+          <path fill="var(--lantern-roof)" stroke="var(--lantern-tile)" stroke-width="2"
+            d="M-144 -50Q-118 -20 -42 -62L-49 -74Q0 -60 49 -74L42 -62Q118 -20 144 -50Q129 -13 98 -4Q0 10 -98 -4Q-129 -13 -144 -50Z"/>
+          <path fill="none" stroke="var(--lantern-tile)" stroke-width="1.5"
+            d="M-137 -38Q-106 -6 0 -12Q106 -6 137 -38${repeat(25,i=>{
+              const u=(i-12)/12;
+              return `M${40*u} -61Q${72*u} -24 ${116*u} ${-11-13*u*u}`;
+            })}"/>
+          <path fill="var(--lantern-roof)" d="M-10 -67L-4 -80 0 -101 4 -80 10 -67Z"/>
+        </g>
+      </defs>
+      <g opacity=".49">${row(104,795,.63)}${building(width*.29,803,.68,3)}${building(width*.76,815,.62,4)}</g>
+      <g opacity=".74">${row(168,785,.87)}</g>
+      ${building(width*.112,783,1.02,3)}${building(width*.90,780,1.05,3)}
+      ${row(207,867,1.06)}`));
+    const roofs=scene.lastElementChild;
+    roofs.classList.add('lantern-town');
+    roofs.setAttribute('preserveAspectRatio','none');
+    add(scene,'reflection');
+  }
+
+  function rise(progress=0){
+    const d=random(13,25), t=random(20,32);
+    const el=add(air,'rise',`left:${Math.random()<.5?random(3,20):random(80,96)}%;width:${d}px;height:${1.32*d}px;
+      --time:${t}s;--delay:${-progress*t}s;--wave:${seconds(2,4)}`);
+    add(el,'float');
+    el.onanimationend=()=>el.remove();
+  }
+  function burst(){
+    const x=(Math.random()<.5?random(.05,.2):random(.8,.95))*w, y=random(.1,.34)*h;
+    const color=Math.random()<.5?'var(--lantern-gold)':'#ff6553';
+    const n=mobile?14:24;
+    for(let i=0;i<n;i++){
+      const a=2*Math.PI*i/n, r=random(28,Math.min(87,w*.17));
+      const dot=add(air,'spark',`left:${x}px;top:${y}px;color:${color};
+        --x:${Math.cos(a)*r}px;--y:${Math.sin(a)*r}px`);
+      dot.onanimationend=()=>dot.remove();
+    }
+  }
+
+  // Schedule only while visible. Existing CSS animations resume at their saved phase.
+  let skyTimer,fireTimer,resizeTimer;
+  function schedule(){
+    clearTimeout(skyTimer);
+    clearTimeout(fireTimer);
+    scene.classList.toggle('lantern-paused',document.hidden);
+    if(document.hidden||motion.matches)return;
+    function launch(){
+      skyTimer=setTimeout(()=>{rise();launch()},random(3600,6200));
+    }
+    function fireworks(){
+      fireTimer=setTimeout(()=>{burst();fireworks()},random(14500,31000));
+    }
+    launch();
+    fireworks();
+  }
+  function render(){
+    scene.innerHTML=artwork;
+    w=scene.clientWidth;
+    h=scene.clientHeight;
+    mobile=w<768;
+    sky();
+    if(!motion.matches){
+      for(let i=0;i<(mobile?5:13);i++)rise(random(.19,.83));
+      for(let i=0;i<(mobile?11:25);i++){
+        const d=random(1.3,3.3);
+        add(air,'mote',`width:${d}px;height:${d}px;left:${random(0,100)}%;
+          --time:${seconds(9,19)};--delay:${seconds(-19,0)}`);
+      }
+    }
+    festival();
+    town();
+    river();
+    garlands();
+    schedule();
+  }
+  // Limit pointer writes to one per frame. No continuous JS animation loop.
+  let frame=0;
+  window.addEventListener('pointermove',e=>{
+    if(frame||mobile||e.pointerType!=='mouse'||motion.matches||document.hidden)return;
+    frame=requestAnimationFrame(()=>{
+      frame=0;
+      const x=e.clientX/w-.5,y=e.clientY/h-.5;
+      stars.style.transform=`translate(${-10*x}px,${-7*y}px)`;
+      lamps.style.transform=`translate(${7*x}px,${4*y}px)`;
+    });
   });
+  window.addEventListener('resize',()=>{
+    clearTimeout(resizeTimer);
+    resizeTimer=setTimeout(render,180);
+  });
+  motion.addEventListener('change',render);
+  document.addEventListener('visibilitychange',schedule);
+  render();
 })();
