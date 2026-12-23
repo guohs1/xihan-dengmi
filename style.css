@@ -246,3 +246,152 @@ th{background:var(--soft)}
   .bigsearch{padding:16px 40px 14px 16px;margin:16px 2px}
   .bigsearch .strip{right:8px;width:20px;font-size:12px}
 }
+
+/* ===== v2.9.0 动态元宵灯会背景：夜空/三层灯笼串/孔明灯/光点/烟花/屋檐/倒影 =====
+   统一灯会夜景作背景，内容区宣纸卡片保证可读（浅色宣纸、深色墨纸）。
+   背景层 fixed + z-index:-1 + pointer-events:none，只动 transform/opacity。 */
+body{background:#0e1526}
+#lantern-bg{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;
+  background:linear-gradient(180deg,#0a1122 0%,#12203f 34%,#1d2c4e 58%,#33355a 78%,#5a3d4a 92%,#6e453c 100%)}
+#lantern-bg::after{content:"";position:absolute;inset:0;
+  background:radial-gradient(ellipse 90% 46% at 50% 108%,rgba(246,170,80,.30),transparent 62%),
+             radial-gradient(ellipse 46% 30% at 88% 6%,rgba(240,220,170,.14),transparent 70%)}
+#lantern-bg.lb-paused *{animation-play-state:paused!important}
+.lb-par{position:absolute;inset:0;will-change:transform}
+/* 内容区：宣纸面板浮在灯会上 */
+main.wrap{background:rgba(255,253,247,.97);border:1px solid var(--gold-soft);border-radius:14px;
+  box-shadow:0 10px 34px rgba(4,8,20,.42),0 2px 8px rgba(4,8,20,.3);
+  margin-top:18px;margin-bottom:16px;padding:20px 22px 30px}
+.footer.wrap{background:rgba(255,253,247,.94);border:1px solid var(--gold-soft);border-radius:12px;
+  margin-bottom:118px;padding:12px 20px 16px;box-shadow:0 6px 20px rgba(4,8,20,.35)}
+.topbar{background:rgba(255,250,240,.97);box-shadow:0 3px 0 -2px rgba(255,250,240,.97),0 4px 0 -2px var(--gold-soft),0 8px 22px rgba(4,8,20,.35)}
+@media (prefers-color-scheme:dark){
+  main.wrap{background:rgba(28,25,21,.97)}
+  .footer.wrap{background:rgba(28,25,21,.94)}
+  .topbar{background:rgba(33,29,23,.97);box-shadow:0 3px 0 -2px rgba(33,29,23,.97),0 4px 0 -2px var(--gold-soft),0 8px 22px rgba(0,0,0,.5)}
+}
+/* 星星三层 */
+.lb-star{position:absolute;width:2px;height:2px;border-radius:50%;background:#dfe8ff;opacity:.35;
+  animation:lbTwinkle 3.4s ease-in-out infinite}
+.lb-star.mid{width:2.6px;height:2.6px;opacity:.55}
+.lb-star.big{width:3.6px;height:3.6px;background:#fff3d6;opacity:.9;
+  box-shadow:0 0 7px 1.5px rgba(255,236,190,.65)}
+@keyframes lbTwinkle{0%,100%{opacity:.18;transform:scale(.8)}50%{opacity:.95;transform:scale(1.15)}}
+/* 月亮 + 云 */
+.lb-moon{position:absolute;top:5.5%;right:7%;width:76px;height:76px;border-radius:50%;
+  background:radial-gradient(circle at 38% 34%,#fffbe9,#f7e3ac 58%,#eccd85);
+  box-shadow:0 0 34px 12px rgba(250,226,160,.34),0 0 90px 34px rgba(250,226,160,.13)}
+.lb-moon::after{content:"";position:absolute;inset:0;border-radius:50%;
+  background:radial-gradient(circle at 66% 62%,rgba(196,164,96,.28) 0 9%,transparent 10%),
+             radial-gradient(circle at 30% 70%,rgba(196,164,96,.22) 0 6%,transparent 7%),
+             radial-gradient(circle at 58% 26%,rgba(196,164,96,.2) 0 5%,transparent 6%)}
+.lb-cloud{position:absolute;border-radius:999px;filter:blur(7px);
+  background:radial-gradient(ellipse at center,rgba(214,224,246,.5),rgba(214,224,246,0) 70%)}
+.lb-cloud::before,.lb-cloud::after{content:"";position:absolute;border-radius:999px;
+  background:radial-gradient(ellipse at center,rgba(214,224,246,.45),rgba(214,224,246,0) 70%)}
+.lb-cloud.c1{width:230px;height:44px;top:4.6%;right:2.5%;animation:lbCloudMoon 46s ease-in-out infinite alternate}
+.lb-cloud.c1::before{width:140px;height:36px;left:34px;top:-14px}
+.lb-cloud.c1::after{width:110px;height:30px;right:26px;top:10px}
+.lb-cloud.c2{width:170px;height:34px;top:11%;right:13%;opacity:.75;animation:lbCloudMoon 58s ease-in-out infinite alternate-reverse}
+.lb-cloud.c2::before{width:100px;height:28px;left:26px;top:-10px}
+.lb-cloud.c3{width:300px;height:48px;top:9%;left:-4%;opacity:.5;animation:lbCloudDrift 84s linear infinite alternate}
+.lb-cloud.c3::before{width:170px;height:38px;left:52px;top:-15px}
+.lb-cloud.c4{width:220px;height:38px;top:21%;left:26%;opacity:.36;animation:lbCloudDrift 104s linear infinite alternate-reverse}
+.lb-cloud.c4::before{width:120px;height:30px;left:40px;top:-11px}
+@keyframes lbCloudMoon{from{transform:translateX(46px)}to{transform:translateX(-88px)}}
+@keyframes lbCloudDrift{from{transform:translateX(-30px)}to{transform:translateX(120px)}}
+/* 灯笼串三层 */
+.lb-string{position:absolute;inset:0}
+.lb-rope{position:absolute;top:0;left:0;right:0;height:120px}
+.lb-rope svg{width:100%;height:100%;display:block}
+.lb-lantern{position:absolute;transform:translateX(-50%);transform-origin:50% -14px;
+  animation:lbSway 6s ease-in-out infinite;will-change:transform}
+.lb-lantern svg{width:100%;height:auto;display:block;overflow:visible}
+.lb-halo{position:absolute;left:50%;top:34%;width:190%;padding-top:190%;border-radius:50%;
+  transform:translate(-50%,-50%);pointer-events:none;
+  background:radial-gradient(circle,rgba(255,186,92,.42) 0%,rgba(255,150,70,.16) 42%,transparent 68%);
+  animation:lbBreathe 3.8s ease-in-out infinite}
+.lb-string.far .lb-halo{opacity:.55}
+.lb-string.near .lb-halo{opacity:1}
+@keyframes lbSway{0%,100%{transform:translateX(-50%) rotate(var(--sway,2.4deg))}
+  50%{transform:translateX(-50%) rotate(calc(var(--sway,2.4deg) * -1))}}
+@keyframes lbBreathe{0%,100%{opacity:.62;transform:translate(-50%,-50%) scale(.94)}
+  50%{opacity:1;transform:translate(-50%,-50%) scale(1.06)}}
+/* 穗子摆动延迟（与灯身错相位） */
+.lb-tassel{transform-origin:32px 70px;animation:lbTassel 6s ease-in-out infinite;animation-delay:-1.15s}
+@keyframes lbTassel{0%,100%{transform:rotate(3.2deg)}50%{transform:rotate(-3.2deg)}}
+/* 屋檐剪影 + 暖光投檐 + 窗光 */
+.lb-eaves{position:absolute;left:0;right:0;bottom:26px;height:190px}
+.lb-eaves svg{position:absolute;bottom:0;left:0;width:100%;height:100%}
+.lb-eave-glow{position:absolute;bottom:56px;width:340px;height:120px;border-radius:50%;
+  filter:blur(26px);pointer-events:none;
+  background:radial-gradient(ellipse,rgba(255,172,84,.34),transparent 68%);
+  animation:lbBreathe 5.2s ease-in-out infinite}
+.lb-eave-glow.g1{left:3%}.lb-eave-glow.g2{left:38%;animation-delay:-2s}.lb-eave-glow.g3{right:3%;animation-delay:-3.4s}
+.lb-window{position:absolute;bottom:20px;width:26px;height:34px;border-radius:3px;
+  background:linear-gradient(180deg,#ffd98c,#f2a952);
+  box-shadow:0 0 18px 5px rgba(255,190,100,.4);opacity:.88;
+  animation:lbWindow 4.4s ease-in-out infinite}
+.lb-window::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,transparent 46%,rgba(90,50,16,.55) 46% 54%,transparent 54%),
+             linear-gradient(0deg,transparent 46%,rgba(90,50,16,.55) 46% 54%,transparent 54%)}
+@keyframes lbWindow{0%,100%{opacity:.72}50%{opacity:.98}}
+/* 水面倒影 */
+.lb-water{position:absolute;left:0;right:0;bottom:0;height:30px;overflow:hidden;
+  background:linear-gradient(180deg,rgba(16,24,46,.25),#0a1122 78%)}
+.lb-streak{position:absolute;height:2.4px;border-radius:999px;opacity:.4;
+  background:linear-gradient(90deg,transparent,rgba(255,205,130,.85),transparent);
+  animation:lbShimmer 3.4s ease-in-out infinite}
+.lb-streak.red{background:linear-gradient(90deg,transparent,rgba(255,130,96,.8),transparent)}
+@keyframes lbShimmer{0%,100%{opacity:.14;transform:scaleX(.72)}50%{opacity:.62;transform:scaleX(1.12)}}
+/* 金色光点拖尾上浮 */
+.lb-sparks,.lb-sky{position:absolute;inset:0}
+.lb-spark{position:absolute;bottom:-3%;border-radius:50%;background:#ffd98c;
+  box-shadow:0 0 8px 2px rgba(255,200,110,.55);opacity:0;
+  animation:lbSparkRise 12s linear infinite;will-change:transform,opacity}
+.lb-spark::after{content:"";position:absolute;left:50%;top:100%;width:2px;height:26px;
+  transform:translateX(-50%);border-radius:999px;
+  background:linear-gradient(180deg,rgba(255,205,130,.55),transparent)}
+@keyframes lbSparkRise{
+  0%{transform:translate3d(0,0,0);opacity:0}
+  9%{opacity:.9}
+  55%{transform:translate3d(calc(var(--drift,20px) * .6),-52vh,0);opacity:.75}
+  100%{transform:translate3d(var(--drift,20px),-104vh,0);opacity:0}}
+/* 孔明灯：升起摇晃、缩小淡出 */
+.lb-kongming{position:absolute;bottom:-16%;opacity:0;will-change:transform,opacity;
+  filter:drop-shadow(0 0 22px rgba(255,190,100,.65));
+  animation:lbKongming 32s linear forwards}
+.lb-kongming svg{width:100%;height:auto;display:block;overflow:visible}
+.lb-kongming-flame{animation:lbFlame .9s ease-in-out infinite;transform-origin:30px 63px}
+@keyframes lbFlame{0%,100%{opacity:.65;transform:scale(.88)}50%{opacity:1;transform:scale(1.14)}}
+@keyframes lbKongming{
+  0%{transform:translate3d(0,0,0) rotate(1.6deg) scale(1);opacity:0}
+  6%{opacity:.96}
+  26%{transform:translate3d(calc(var(--drift,40px) * .35),-30vh,0) rotate(-2.2deg) scale(.9)}
+  52%{transform:translate3d(calc(var(--drift,40px) * .62),-56vh,0) rotate(2deg) scale(.76)}
+  78%{transform:translate3d(calc(var(--drift,40px) * .86),-80vh,0) rotate(-1.6deg) scale(.6);opacity:.72}
+  100%{transform:translate3d(var(--drift,40px),-106vh,0) rotate(1.2deg) scale(.46);opacity:0}}
+/* 烟花小绽放 */
+.lb-firework{position:absolute;width:0;height:0}
+.lb-fw-dot{position:absolute;width:4px;height:4px;margin:-2px;border-radius:50%;opacity:0;
+  box-shadow:0 0 7px 1px currentColor;animation:lbFw 2.1s ease-out forwards}
+@keyframes lbFw{
+  0%{transform:translate(0,0) scale(1);opacity:0}
+  10%{opacity:.95}
+  62%{opacity:.7}
+  100%{transform:translate(var(--dx),var(--dy)) scale(.35);opacity:0}}
+/* 移动端减量：近层灯笼缩小、月亮缩小、内容面板贴边 */
+@media (max-width:760px){
+  .lb-moon{width:52px;height:52px;top:4%;right:6%}
+  .lb-cloud.c3,.lb-cloud.c4{display:none}
+  main.wrap{margin:12px 8px 12px;padding:16px 14px 24px;border-radius:12px}
+  .footer.wrap{margin:0 8px 104px}
+  .lb-eaves{height:138px}
+  .lb-window{width:19px;height:25px;bottom:14px}
+  .lb-eave-glow{width:200px;height:84px}
+}
+/* reduced-motion：全部动画关闭，保留静态灯会 */
+@media (prefers-reduced-motion:reduce){
+  #lantern-bg *,#lantern-bg *::before,#lantern-bg *::after{animation:none!important}
+  .lb-spark,.lb-kongming,.lb-firework{display:none}
+}
