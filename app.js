@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.9.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.9.4 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.9.3";
+var VER = "2.9.4";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -930,7 +930,7 @@ return '<div class="solve-field"><label for="' + faceId + '">谜面</label>' +
 '" placeholder="如：离合、会意法、粉底格（可留空）" autocomplete="off" aria-label="提示"></div>' : "") +
 '<div class="solve-submit"><button class="btn" type="submit">让 AI 回答谜底</button> ' +
 '<button class="btn ghost" type="button" data-clear-draft>清空</button></div>' +
-'<div class="meta">也可以把整句粘贴到谜面框（如“千里牵念情先往 15笔字”），系统会自动把谜目拆到第二行。</div>';
+'<div class="meta" id="' + faceId + '-paste-note" aria-live="polite">也可以把整段粘贴到谜面框（如“谜面：… 谜目：打一字 提示：离合”或“…（打一成语）”），系统会自动拆到各栏，拆完请核对。</div>';
 }
 
 /* 输入草稿：谜面/谜目/提示自动存 localStorage，切模型/切页/刷新回来不丢（v2.7.3） */
@@ -945,16 +945,119 @@ function bindDraft(faceId, catId, hintId) {
   var clr = document.querySelector("[data-clear-draft]");
   if (clr) clr.onclick = function () { f.value = ""; c.value = ""; if (h) h.value = ""; saveDraft("", "", ""); f.focus(); };
 }
-/* 谜面框粘贴整句时自动拆分谜目填入谜目框 */
-function bindPasteSplit(faceId, catId) {
-var faceEl = document.getElementById(faceId), catEl = document.getElementById(catId);
-if (!faceEl || !catEl) return;
-faceEl.addEventListener("paste", function () {
-setTimeout(function () {
-var p = parseQuery(faceEl.value, catEl.value);
-if (p.cat && p.face!== faceEl.value.trim()) { faceEl.value = p.face; if (!catEl.value.trim()) catEl.value = p.cat;}
-}, 0);
-});
+/* 粘贴整段题目时自动识别谜面/谜目/提示并填入各栏（v2.9.4）。
+   只认明确信号：带冒号的标签（谜面：/谜目：/提示：/谜法：/谜格：）、
+   括号里的谜目或提示（（打一成语）（提示：离合））、句尾明确的谜目短语
+   （… 打一字，13画 / … 15笔字）。识别不到就不拆、按普通粘贴处理，不乱猜。 */
+function parsePasteRiddle(text) {
+  var raw = cleanMd(String(text || "")).trim().replace(/^\d+\s*[.、)]\s*/, "");
+  if (!raw || raw.length > 600) return null;
+  /* （提示：离合）这类括号内标签先展开成分段，避免切碎括号谜目 */
+  raw = raw.replace(/[（(【\[]\s*(提示|谜法|谜格|谜目|类别)\s*[：:]\s*([^）)】\]]+)[）)】\]]/g, "；$1：$2；");
+  /* 多行粘贴时，单独成行的谜目/提示（如一行「打一字」、一行「离合」）也认 */
+  if (raw.indexOf("\n") >= 0) raw = raw.split(/\n+/).map(function (ln) {
+    var t = ln.trim();
+    if (/^(打[一二三四五六七八九十\d]+[^\s，,；;。]{1,12}|\d+\s*[笔画]字)([，,、]\s*\d+\s*[笔画])?$/.test(t)) return "谜目：" + t;
+    if (/^(离合|会意法?|谐音|借代|象形|[^\s，,；;。]{1,8}格)$/.test(t)) return "提示：" + t;
+    return ln;
+  }).join("\n");
+  var face = "", cat = "", hint = "", found = [];
+  function cleanSeg(s) {
+    s = String(s || "").replace(/\s*\n\s*/g, "").trim()
+      .replace(/^[；;，,、\s]+/, "").replace(/[；;，,、。\s]+$/, "").trim();
+    /* 只清掉不配对的残括号（如标签在括号内被切开留下的「（」「）」） */
+    var opens = (s.match(/[（(【\[]/g) || []).length, closes = (s.match(/[）)】\]]/g) || []).length;
+    if (opens > closes) s = s.replace(/[（(【\[\s]+$/, "");
+    if (closes > opens) s = s.replace(/^[（(【\[]+/, "").replace(/[）)】\]\s]+$/, "");
+    return s.trim();
+  }
+  function isCatText(s) {
+    s = String(s || "").replace(/\s/g, "");
+    return s.length <= 24 && !/[。；;]/.test(s) &&
+      /^(打[一二三四五六七八九十\d]+.+|\d+[笔画]字?|[一二三四五六七八九十]+笔字)$/.test(s);
+  }
+  function extractBrackets(s) {
+    return String(s || "").replace(/[（(【\[]([^）)】\]]{1,40})[）)】\]]/g, function (all, inner) {
+      inner = inner.trim();
+      var hm = inner.match(/^(?:提示|谜法|谜格|方法)\s*[：:]?\s*(.+)$/);
+      if (hm && !hint) { hint = cleanSeg(hm[1]); found.push("提示"); return " "; }
+      if (isCatText(inner) && !cat) { cat = inner; found.push("谜目"); return " "; }
+      if (!hint && inner.length <= 10 &&
+          /^(离合|会意|谐音|借代|象形|指事|形声|增损|减损|方位取字|拆字|拼字|.{1,6}法|.{1,6}格)$/.test(inner)) {
+        hint = inner; found.push("提示"); return " ";
+      }
+      return all;
+    });
+  }
+  /* 1) 带冒号的标签分段（同行或多行都行，顺序不限） */
+  var labelRe = /(谜面|题目|谜目|类别|提示|谜法|谜格|方法|谜底|答案|解析|说明)\s*[：:]\s*/g;
+  var labels = [], m;
+  while ((m = labelRe.exec(raw))) labels.push({ name: m[1], start: m.index, end: labelRe.lastIndex });
+  if (labels.length) {
+    var pre = cleanSeg(raw.slice(0, labels[0].start));
+    labels.forEach(function (lb, i) {
+      var seg = cleanSeg(raw.slice(lb.end, i + 1 < labels.length ? labels[i + 1].start : raw.length));
+      if (!seg) return;
+      if ((lb.name === "谜面" || lb.name === "题目") && !face) { face = seg; found.push("谜面"); }
+      else if ((lb.name === "谜目" || lb.name === "类别") && !cat) { cat = seg; found.push("谜目"); }
+      else if (lb.name === "提示" || lb.name === "谜法" || lb.name === "谜格" || lb.name === "方法") {
+        hint = hint ? hint + "；" + seg : seg; found.push("提示");
+      }
+      /* 谜底/答案/解析/说明段落忽略，不填进题目栏 */
+    });
+    if (!face && pre && pre.length <= 120) face = pre;
+  } else {
+    face = cleanSeg(raw);
+  }
+  if (!face) return null;
+  /* 2) 谜面/谜目段里再拆括号谜目、括号提示 */
+  face = cleanSeg(extractBrackets(face));
+  if (cat) cat = cleanSeg(extractBrackets(cat));
+  /* 3) 无冒号的明确写法：句尾「谜目打一字」「提示离合」 */
+  if (!hint) {
+    var hm2 = face.match(/(?:^|[\s，,；;、])提示\s*(离合|会意法?|谐音|借代|象形|[^\s，,；;。]{1,8}格)(?=$|[\s，,；;、。])/);
+    if (hm2) { hint = hm2[1]; face = cleanSeg(face.slice(0, hm2.index) + face.slice(hm2.index + hm2[0].length)); found.push("提示"); }
+  }
+  if (!cat) {
+    var cm = face.match(/(?:^|[\s，,；;、])谜目\s*(打[^\s，,；;。]{1,14}|\d+\s*[笔画]字)(?=$|[\s，,；;、。])/);
+    if (cm) { cat = cm[1]; face = cleanSeg(face.slice(0, cm.index) + face.slice(cm.index + cm[0].length)); found.push("谜目"); }
+  }
+  /* 4) 句尾明确谜目短语：… 打一字，13画 / … 15笔字 */
+  if (!cat) {
+    var tm = face.match(/(?:^|[\s，,；;、])((?:打[一二三四五六七八九十\d]+[^\s，,；;。]{1,12}|\d+\s*[笔画]字)(?:[，,、]\s*\d+\s*[笔画])?)\s*[。]?\s*$/);
+    if (tm && tm.index > 0) { cat = tm[1]; face = cleanSeg(face.slice(0, tm.index)); found.push("谜目"); }
+  }
+  face = face.replace(/^[「『“"《]+|[」』”"》]+$/g, "").replace(/[，,、]$/, "").trim();
+  /* 谜目归一：去空格、「13画」→「13笔」以便笔画校验能识别 */
+  cat = cleanSeg(cat).replace(/\s/g, "").replace(/(\d+)画/g, "$1笔");
+  hint = cleanSeg(hint);
+  if (!face || face.length > 120 || cat.length > 30 || hint.length > 60) return null;
+  if (!cat && !hint && found.indexOf("谜面") < 0) return null; /* 无明确信号不拆 */
+  return { face: face, cat: cat, hint: hint, found: found };
+}
+/* 谜面/谜目/提示任一框粘贴整段题目，自动拆分填入各栏并存草稿 */
+function bindPasteSplit(faceId, catId, hintId) {
+  var faceEl = document.getElementById(faceId), catEl = document.getElementById(catId);
+  var hintEl = hintId ? document.getElementById(hintId) : null;
+  var noteEl = document.getElementById(faceId + "-paste-note");
+  if (!faceEl || !catEl) return;
+  [faceEl, catEl, hintEl].forEach(function (el) {
+    if (!el) return;
+    el.addEventListener("paste", function (e) {
+      var text = "";
+      if (e.clipboardData) text = e.clipboardData.getData("text");
+      else if (window.clipboardData) text = window.clipboardData.getData("Text");
+      var p = parsePasteRiddle(text);
+      if (!p) return; /* 识别不准：不拦截，普通粘贴 */
+      e.preventDefault();
+      faceEl.value = p.face; catEl.value = p.cat;
+      if (hintEl) hintEl.value = p.hint;
+      saveDraft(p.face, p.cat, p.hint);
+      if (noteEl) noteEl.textContent = "已自动拆分填入：谜面「" + p.face + "」" +
+        (p.cat ? " · 谜目「" + p.cat + "」" : " · 谜目（空）") +
+        (p.hint ? " · 提示「" + p.hint + "」" : "") + "，请核对无误再作答。";
+    });
+  });
 }
 
 /* ================= 首页：搜索优先门面 ================= */
@@ -1005,7 +1108,7 @@ c.methods.length + '</td><td><a href="#/methods?class=' + c.id + '">看本类方
 function card(href, t, p) {
 return '<a class="card" href="' + href + '"><h3>' + t + "</h3><p>" + p + "</p></a>";
 }
-bindPasteSplit("hface", "hcat"); bindDraft("hface", "hcat", "hhint");
+bindPasteSplit("hface", "hcat", "hhint"); bindDraft("hface", "hcat", "hhint");
 document.getElementById("homeSearch").onsubmit = function (e) {
 e.preventDefault();
 var p = parseQuery(document.getElementById("hface").value, document.getElementById("hcat").value);
@@ -1198,7 +1301,7 @@ out.innerHTML = '<div class="notice">大题库加载失败：' + esc(err.message
 "。请检查网络后重试；方法库与站内例谜仍可查阅。</div>";
 });
 }
-bindPasteSplit("face", "cat"); bindDraft("face", "cat", "hint");
+bindPasteSplit("face", "cat", "hint"); bindDraft("face", "cat", "hint");
 document.getElementById("solveForm").onsubmit = function (e) { e.preventDefault(); run();};
 if (parsed.face) run();
 }
