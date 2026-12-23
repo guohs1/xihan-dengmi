@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.10.2 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.10.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.10.2";
+var VER = "2.10.3";
 
 /* v2.10.0 培养式系统提示词：站内 AI 解谜助手的“训练大纲”。
    旧版 extra.prompt+discipline+模板拼接约1262字且与JSON要求冲突（先给谜底 vs steps在前），
@@ -1318,15 +1318,31 @@ function parsePasteRiddle(text) {
   }
   function isCatText(s) {
     s = String(s || "").replace(/\s/g, "");
-    return s.length <= 24 && !/[。；;]/.test(s) &&
-      /^(打[一二三四五六七八九十\d]+.+|\d+[笔画]字?|[一二三四五六七八九十]+笔字|(少|多)笔(画)?字|字|词语|成语|人名|地名|书名|物名)$/.test(s);
+    if (!s || s.length > 24 || /[。；;]/.test(s)) return false;
+    return /^(打[一二三四五六七八九十\d]+.+|\d+[笔画]字?|[一二三四五六七八九十]+笔字|(少|多)笔(画)?字|字|词语|成语|人名|地名|书名|物名)$/.test(s) ||
+      /* 「2字数学家」「二字食品」「三字家禽」「二字浙江地名」等字数+类别 */
+      /^[一二三四五六七八九十\d]+字.{1,16}$/.test(s) ||
+      /* 类别词结尾：职业/人名/品牌/中药/节气/诗词等 */
+      /(字|词语|成语|俗语|人名|地名|书名|物名|品牌|名词|用语|人物|家禽|食品|菜肴|动物|植物|花卉|歌曲|影视|中药|药材|节气|节日|诗词|唐诗|别称|酒名|篇目|行为|国手|演员|职业|数学家|科学家|文学家|艺术家|政治家|军事家|发明家|教育家|思想家|书法家|画家|作家|诗人|歌手|运动员|教练|教师|医生|护士|警察|军人|工人|农民|商人|名称|称谓|简称|全称)$/.test(s) ||
+      /(节气|节日|品牌|中药|成语|俗语|人名|地名|职业)/.test(s);
   }
   function extractBrackets(s) {
-    return String(s || "").replace(/[（(【\[]([^）)】\]]{1,40})[）)】\]]/g, function (all, inner) {
+    s = String(s || "");
+    return s.replace(/[（(【\[]([^）)】\]]{1,40})[）)】\]]/g, function (all, inner, offset) {
       inner = inner.trim();
       var hm = inner.match(/^(?:提示|谜法|谜格|方法)\s*[：:]?\s*(.+)$/);
       if (hm && !hint) { hint = cleanSeg(hm[1]); found.push("提示"); return " "; }
       if (isCatText(inner) && !cat) { cat = inner; found.push("谜目"); return " "; }
+      /* 句尾括号短语多半是谜目（如（节气一）（演员）（日常行为）（美酒别称））：
+         括号在句尾、内文简短且非方位/方法词时拆为谜目，覆盖旧谜目 */
+      var rest = s.slice(offset + all.length).replace(/[\s。．.；;，,、]/g, "");
+      var before = s.slice(0, offset).replace(/[\s。．.；;，,、]/g, "");
+      if (!cat && !rest && before.length >= 2 && inner.length >= 2 && inner.length <= 20 &&
+          !/[。；;，,]/.test(inner) &&
+          !/^(上|下|左|右|前|后|里|外|中|头|尾|首|末|左边|右边|上边|下边|前面|后面|里面|外面|谜底|答案|解析|注|说明)$/.test(inner) &&
+          !/^(离合|会意|谐音|借代|象形|指事|形声|增损|减损|方位取字|拆字|拼字|.{1,6}法|.{1,6}格)$/.test(inner)) {
+        cat = inner; found.push("谜目"); return " ";
+      }
       if (!hint && inner.length <= 10 &&
           /^(离合|会意|谐音|借代|象形|指事|形声|增损|减损|方位取字|拆字|拼字|.{1,6}法|.{1,6}格)$/.test(inner)) {
         hint = inner; found.push("提示"); return " ";
@@ -1369,7 +1385,7 @@ function parsePasteRiddle(text) {
   }
   /* 4) 句尾明确谜目短语：… 打一字，13画 / … 15笔字 */
   if (!cat) {
-    var tm = face.match(/(?:^|[\s，,；;、])((?:打[一二三四五六七八九十\d]+[^\s，,；;。]{1,12}|\d+\s*[笔画]字|(?:少|多)笔(?:画)?字)(?:[，,、]\s*\d+\s*[笔画])?)\s*[。]?\s*$/);
+    var tm = face.match(/(?:^|[\s，,；;、])((?:打[一二三四五六七八九十\d]+[^\s，,；;。]{1,12}|\d+\s*[笔画]字|(?:少|多)笔(?:画)?字|[一二三四五六七八九十\d]+字[^\s，,；;。]{1,12})(?:[，,、]\s*\d+\s*[笔画])?)\s*[。]?\s*$/);
     if (tm && tm.index > 0) { cat = tm[1]; face = cleanSeg(face.slice(0, tm.index)); found.push("谜目"); }
   }
   face = face.replace(/^[「『“"《]+|[」』”"》]+$/g, "").replace(/[，,、]$/, "").trim();
@@ -3699,6 +3715,9 @@ function viewThink(qs) {
         var pending = thinkIsPending(rec);
         html += '<details style="border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:10px 0">' +
           "<summary style=\"cursor:pointer\">" +
+          /* v2.10.3 列表每条右侧直接删除，不用展开；点击不触发展开，确认后才删 */
+          '<button class="btn plain small thinkDel thinkDelQuick" type="button" data-id="' + rec.id +
+          '" title="删除这条记录" aria-label="删除这条记录">✕ 删除</button>' +
           (pending ? '<input type="checkbox" class="thinkPick" data-id="' + rec.id +
             '" aria-label="勾选批量反思" title="勾选后可批量反思"> ' : "") +
           "<b>" + esc(thinkTime(rec.at)) + "</b> · " + esc(rec.kind) +
@@ -3913,10 +3932,15 @@ function viewThink(qs) {
     });
   };
   app.querySelectorAll(".thinkDel").forEach(function (b) {
-    b.onclick = function () {
+    b.onclick = function (ev) {
+      /* 列表右侧快捷删除在 summary 内：阻止展开/收起，只删这一条 */
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
       var r = byId(b.getAttribute("data-id"));
-      if (r && thinkIsReflected(r) && !confirm("删除这条已反思记录？反思规律已存经验库、" +
-        "二次反思记录保留。删除不可恢复；想留档请先导出本条 MD。")) return;
+      var msg = r && thinkIsReflected(r)
+        ? "删除这条已反思记录？反思规律已存经验库、二次反思记录保留。删除不可恢复；想留档请先导出本条 MD。"
+        : "删除这条思考记录" + (r && thinkIsPending(r) ? "（待反思，删后不能再补正解反思）" : "") +
+          "？删除不可恢复；想留档请先导出本条 MD。";
+      if (!confirm(msg)) return;
       thinkSaveList(thinkLoad().filter(function (x) { return x.id !== b.getAttribute("data-id"); }));
       viewThink(qs);
     };
