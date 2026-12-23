@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.6.5 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.7.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -31,7 +31,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载；
    解谜检索/题库搜索时并行 fetch 全部分片，题库浏览只取当前页所在分片。
    SW 运行时缓存，取过一次后离线可用。 */
-var VER = "2.6.5";
+var VER = "2.7.0";
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -2077,20 +2077,31 @@ function viewLearn() {
 
 /* ================= 大模型设置（BYOK，辅助功能） ================= */
 var PROVIDERS = [
-  { id: "deepseek", name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", cors: true, note: "支持浏览器直连" },
-  { id: "qwen", name: "通义千问（阿里云百炼）", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", cors: false, note: "建议走代理模式" },
-  { id: "glm", name: "智谱 GLM（国内 BigModel）", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4.7-flash", cors: true, note: "免费：GLM-4.7-Flash 等 Flash 模型免费（低并发），手机号注册、不绑卡；与下方 Z.AI 国际站是两个平台、Key 不通用" },
-  { id: "zai", name: "智谱 Z.AI（国际站·免费）", baseUrl: "https://api.z.ai/api/paas/v4", model: "glm-4.7-flash", cors: false, note: "免费：glm-4.7-flash/4.5-flash 免费，约 1000 次/天；邮箱注册、不绑卡；默认代理模式" },
-  { id: "groq", name: "Groq（免费·快）", baseUrl: "https://api.groq.com/openai/v1", model: "qwen/qwen3.8-27b", cors: false, note: "免费：约 30 次/分、1000 次/天（以控制台为准），速度极快；邮箱注册、不绑卡；默认代理模式；也可改 openai/gpt-oss-120b" },
-  { id: "openrouter", name: "OpenRouter（免费模型）", baseUrl: "https://openrouter.ai/api/v1", model: "z-ai/glm-5.3:free", cors: false, note: "免费：模型名带 :free 后缀才免费，20 次/分、50 次/天；邮箱注册、不绑卡；免费清单常轮换且单个模型常被上游限流（429），限流时换其他 :free 模型（如 nvidia/nemotron-3-ultra-550b-a55b:free、google/gemma-4-26b-a4b-it:free）；默认代理模式" },
-  { id: "gemini", name: "Google AI Studio（Gemini 免费）", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.8-flash", cors: false, note: "免费：Gemini Flash 系列有免费额度（限额以 AI Studio 内显示为准，免费层内容可能用于改进产品）；Google 账号注册、不绑卡；需能访问 Google 的网络；默认代理模式" },
-  { id: "siliconflow", name: "硅基流动 SiliconFlow（免费）", baseUrl: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen3-8B", cors: false, note: "免费：国内站有 $0 免费小模型（如 Qwen3-8B，质量有限）；手机号注册、不绑卡；默认代理模式" },
-  { id: "modelscope", name: "魔搭 ModelScope（免费）", baseUrl: "https://api-inference.modelscope.cn/v1", model: "ZhipuAI/GLM-4.7-Flash", cors: false, note: "免费：约 2000 次/天、单模型 500 次/天（魔力值计量）；阿里云账号实名/手机号注册、不绑卡；默认代理模式；也可改 Qwen/Qwen3.8-27B" },
-  { id: "spark", name: "讯飞星火", baseUrl: "https://spark-api-open.xf-yun.com/v1", model: "generalv3.5", cors: false, note: "模型名以讯飞控制台为准，可改；建议走代理" },
-  { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", cors: true, note: "需能访问 OpenAI 的网络" },
-  { id: "mclaw", name: "移动云 MClaw", baseUrl: "https://ai.yun.139.com/api/llm/102001/v1", model: "huoshan_glm_5_3", cors: false, note: "非官方接口，Key 以移动云盘为准；直连跨域，默认代理模式；模型名可改" },
-  { id: "custom", name: "自定义（OpenAI 兼容接口）", baseUrl: "", model: "", cors: false, note: "填任意兼容 /chat/completions 的服务" }
+  { id: "openrouter", name: "OpenRouter（免费模型）", free: true, baseUrl: "https://openrouter.ai/api/v1", model: "z-ai/glm-5.3:free", cors: false, note: "免费：模型名带 :free 后缀才免费，20 次/分、50 次/天；邮箱注册、不绑卡；免费清单常轮换且单个模型常被上游限流（429），限流时在高级选项换其他 :free 模型；默认代理模式" },
+  { id: "gemini", name: "Google AI Studio（Gemini 免费）", free: true, baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.8-flash", cors: false, note: "免费：AI Studio 路线（不是企业版 Vertex，不绑卡），Gemini Flash 系列有免费额度，限额以 AI Studio 内显示为准，免费层内容可能用于改进产品；需能访问 Google 的网络；默认代理模式" },
+  { id: "groq", name: "Groq（免费·快）", free: true, baseUrl: "https://api.groq.com/openai/v1", model: "qwen/qwen3.8-27b", cors: false, note: "免费：约 30 次/分、1000 次/天（以控制台为准），速度极快；邮箱注册、不绑卡；默认代理模式" },
+  { id: "glm", name: "智谱 GLM（国内 BigModel·免费）", free: true, baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4.7-flash", cors: true, note: "免费：GLM-4.7-Flash 等 Flash 模型免费（低并发），手机号注册、不绑卡；与 Z.AI 国际站是两个平台、Key 不通用" },
+  { id: "zai", name: "智谱 Z.AI（国际站·免费）", free: true, baseUrl: "https://api.z.ai/api/paas/v4", model: "glm-4.7-flash", cors: false, note: "免费：glm-4.7-flash/4.5-flash 免费，约 1000 次/天；邮箱注册、不绑卡；默认代理模式" },
+  { id: "siliconflow", name: "硅基流动 SiliconFlow（免费）", free: true, baseUrl: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen3-8B", cors: false, note: "免费：国内站有 $0 免费小模型（如 Qwen3-8B，质量有限）；手机号注册、不绑卡；默认代理模式" },
+  { id: "modelscope", name: "魔搭 ModelScope（免费）", free: true, baseUrl: "https://api-inference.modelscope.cn/v1", model: "ZhipuAI/GLM-4.7-Flash", cors: false, note: "免费：约 2000 次/天、单模型 500 次/天（魔力值计量）；阿里云账号实名/手机号注册、不绑卡；默认代理模式" },
+  { id: "mclaw", name: "移动云 MClaw", free: true, baseUrl: "https://ai.yun.139.com/api/llm/102001/v1", model: "huoshan_glm_5_3", cors: false, note: "非官方接口，Key 以移动云盘为准；直连跨域，默认代理模式；模型名可在高级选项改" },
+  { id: "deepseek", name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", cors: true, note: "按量付费（新用户常有赠送额度，以平台为准）；支持浏览器直连" },
+  { id: "qwen", name: "通义千问（阿里云百炼）", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", cors: false, note: "按量付费（新用户常有免费额度，以平台为准）；建议走代理模式" },
+  { id: "kimi", name: "月之暗面 Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "kimi-k3", cors: false, note: "按量付费、无免费层（新用户赠送额度以平台为准）；模型名以 platform.kimi.com 模型列表为准，可在高级选项改；默认代理模式" },
+  { id: "cerebras", name: "Cerebras（极快·需绑卡试用）", baseUrl: "https://api.cerebras.ai/v1", model: "gpt-oss-120b", cors: false, note: "无永久免费层：新账号绑支付方式后送 $5 试用金（30 天过期），不想绑卡请跳过；速度极快；默认代理模式" },
+  { id: "spark", name: "讯飞星火", baseUrl: "https://spark-api-open.xf-yun.com/v1", model: "generalv3.5", cors: false, note: "模型名以讯飞控制台为准，可在高级选项改；建议走代理" },
+  { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", cors: true, note: "按量付费；需能访问 OpenAI 的网络" },
+  { id: "custom", name: "自定义（OpenAI 兼容接口）", baseUrl: "", model: "", cors: false, note: "在高级选项填任意兼容 /chat/completions 的服务地址和模型名" }
 ];
+/* Key 前缀自动识别渠道（粘贴 Key 时自动切预设，地址/模型/模式自动填好） */
+var KEY_PREFIX = [
+  [/^sk-or-/, "openrouter"], [/^AIza/, "gemini"], [/^gsk_/, "groq"], [/^csk-/, "cerebras"]
+];
+function detectProviderByKey(key) {
+  for (var i = 0; i < KEY_PREFIX.length; i++)
+    if (KEY_PREFIX[i][0].test(key || "")) return KEY_PREFIX[i][1];
+  return "";
+}
 function providerName(id) {
   var p = PROVIDERS.filter(function (x) { return x.id === id; })[0];
   return p ? p.name : id;
@@ -2119,7 +2130,7 @@ function saveLlmStore(st) {
 function llmCfg() {
   var st = llmStore();
   var cur = st.list.filter(function (x) { return x.id === st.currentId; })[0] || st.list[0];
-  return cur || { provider: "deepseek", baseUrl: PROVIDERS[0].baseUrl, model: PROVIDERS[0].model, key: "", mode: "direct" };
+  return cur || { provider: PROVIDERS[0].id, baseUrl: PROVIDERS[0].baseUrl, model: PROVIDERS[0].model, key: "", mode: PROVIDERS[0].cors ? "direct" : "proxy" };
 }
 /* 测试/调用失败分类提示 */
 
@@ -2341,23 +2352,26 @@ function viewSettings() {
   var st = llmStore();
   var editingId = ""; /* 空=新增 */
   app.innerHTML = crumb([["模型设置"]]) + "<h1>大模型接入设置</h1>" +
-    '<p class="lede">本站不绑定任何一家模型：可添加<b>多个渠道配置</b>（各自的 Key），选一条设为当前，智能作答与 AI 出谜就用当前配置的额度。' +
+    '<p class="lede"><b>两步接入：选渠道 → 填 Key → 保存。</b>接口地址、推荐模型、调用模式已按渠道预填好，不用改；想换模型或自定义接口再展开「高级选项」。可存多条 Key 轮换防限流，429 时自动切换。' +
     "<b>Key 只存在你这台设备的浏览器本地（localStorage），不上传本站服务器</b>；代理模式下 Key 经本站 Workers 转发给模型厂商，只过路、不落盘、不记录。</p>" +
     '<h2>我的配置</h2><div id="cfgList"></div>' +
     '<h2 id="formTitle">添加新配置</h2>' +
     '<form class="toolbar" id="sf" style="align-items:start">' +
-    '<div class="field grow"><label for="cfgName">配置名称</label><input type="text" id="cfgName" placeholder="如：移动云主力 / DeepSeek 备用"></div>' +
-    '<div class="field grow"><label for="prov">渠道</label><select id="prov">' +
-      PROVIDERS.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + "</option>"; }).join("") +
+    '<div class="field grow"><label for="prov">① 选渠道（免费的排前面）</label><select id="prov">' +
+      PROVIDERS.map(function (p) { return '<option value="' + p.id + '">' + (p.free ? "免费 · " : "") + esc(p.name) + "</option>"; }).join("") +
       '</select><span class="meta" id="provNote"></span></div>' +
+    '<div class="field grow"><label for="key">② 填 API Key（只存本机）</label><input type="password" id="key" placeholder="粘贴 Key，常见格式会自动识别渠道" autocomplete="off"></div>' +
+    '<details style="flex-basis:100%"><summary class="meta">高级选项（接口地址 / 模型 / 模式 / 名称，一般不用改）</summary>' +
+    '<div class="toolbar" style="align-items:start;margin-top:8px">' +
+    '<div class="field grow"><label for="cfgName">配置名称</label><input type="text" id="cfgName" placeholder="留空自动用渠道名"></div>' +
     '<div class="field grow"><label for="baseUrl">接口地址 Base URL</label><input type="text" id="baseUrl" placeholder="https://…/v1"></div>' +
     '<div class="field grow"><label for="model">模型名</label><input type="text" id="model" placeholder="如 deepseek-chat"></div>' +
-    '<div class="field grow"><label for="key">API Key</label><input type="password" id="key" placeholder="sk-…" autocomplete="off"></div>' +
     '<div class="field"><label for="mode">调用模式</label><select id="mode">' +
       '<option value="direct">直连（浏览器→厂商）</option>' +
       '<option value="proxy">代理（经本站 Workers）</option></select>' +
-      '<span class="meta">直连失败（跨域）时改代理</span></div>' +
-    '<div class="btnrow" style="margin:0"><button class="btn" type="submit" id="saveBtn">保存并设为当前</button>' +
+      '<span class="meta">已按渠道自动选；直连失败（跨域）时改代理</span></div>' +
+    '</div></details>' +
+    '<div class="btnrow" style="margin:0"><button class="btn" type="submit" id="saveBtn">③ 保存并使用</button>' +
     '<button class="btn plain" type="button" id="testBtn">测试连接</button>' +
     '<button class="btn plain" type="button" id="newBtn">清空表单（新增）</button></div>' +
     '<div class="feedback" id="sfb" style="flex-basis:100%"></div></form>' +
@@ -2375,13 +2389,13 @@ function viewSettings() {
   }
   function fillForm(c) {
     document.getElementById("cfgName").value = c ? (c.name || "") : "";
-    prov.value = c ? c.provider : "deepseek";
+    prov.value = c ? c.provider : PROVIDERS[0].id;
     document.getElementById("baseUrl").value = c ? c.baseUrl : PROVIDERS[0].baseUrl;
     document.getElementById("model").value = c ? c.model : PROVIDERS[0].model;
     document.getElementById("key").value = c ? c.key : "";
-    document.getElementById("mode").value = c ? c.mode : "direct";
+    document.getElementById("mode").value = c ? c.mode : (PROVIDERS[0].cors ? "direct" : "proxy");
     document.getElementById("formTitle").textContent = c ? "编辑配置：" + (c.name || providerName(c.provider)) : "添加新配置";
-    document.getElementById("saveBtn").textContent = c ? "保存修改" : "保存并设为当前";
+    document.getElementById("saveBtn").textContent = c ? "保存修改" : "③ 保存并使用";
     note();
   }
   prov.onchange = function () {
@@ -2455,11 +2469,20 @@ function viewSettings() {
     }
     saveLlmStore(st); renderList();
     fb.className = "feedback show ok";
-    fb.innerHTML = c.key ? '已保存。去 <a href="#/solve">AI 解谜助手</a> 试试。' : "已保存（未填 Key，智能作答暂不可用，站内检索照常）。";
+    fb.innerHTML = c.key ? '已保存，正在自动测试连接…' : "已保存（未填 Key，智能作答暂不可用，站内检索照常）。";
+    if (c.key) testCfg(c);
     editingId = ""; fillForm(null);
   };
   document.getElementById("newBtn").onclick = function () { editingId = ""; fillForm(null); };
   document.getElementById("testBtn").onclick = function () { testCfg(readForm()); };
+  document.getElementById("key").addEventListener("input", function () {
+    var pid = detectProviderByKey(this.value.trim());
+    if (pid && pid !== prov.value && !editingId) {
+      prov.value = pid; prov.onchange();
+      fb.className = "feedback show info";
+      fb.textContent = "已按 Key 格式自动识别渠道：" + providerName(pid) + "（地址/模型已预填，只管保存）";
+    }
+  });
   fillForm(null);
   renderList();
 }
