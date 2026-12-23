@@ -38,9 +38,42 @@ def shards(prefix, items):
     return names, sizes
 
 def main():
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    OUT.mkdir(parents=True)
+    # 安全修复：构建前校验源文件齐全，生成到临时目录，全部成功后原子替换 data/，
+    # 构建中途失败不破坏现有数据。
+    global OUT
+    required = [DATA / "raw/CC-Riddle/CC-Riddle.jsonl",
+                DATA / "raw/chinese-xinhua/data/xiehouyu.json",
+                DATA / "raw/makemeahanzi/dictionary.txt",
+                DATA / "raw/chinese-xinhua/data/word.json",
+                DATA / "correspondence-tables.json",
+                DATA / "handbook01/cases.jsonl",
+                pathlib.Path.home() / "workspace/dengmi/灯谜知识库.json"]
+    missing = [str(x) for x in required if not x.exists()]
+    if missing:
+        raise SystemExit("源文件缺失，终止构建（现有 data/ 未动）: " + ", ".join(missing))
+    real_out = OUT
+    tmp_out = real_out.with_name(real_out.name + ".tmp")
+    if tmp_out.exists():
+        shutil.rmtree(tmp_out)
+    tmp_out.mkdir(parents=True)
+    OUT = tmp_out
+    try:
+        _build()
+    except BaseException:
+        shutil.rmtree(tmp_out, ignore_errors=True)
+        raise
+    # 原子替换：旧目录改名备份，新目录就位后删备份
+    bak = real_out.with_name(real_out.name + ".bak")
+    if bak.exists():
+        shutil.rmtree(bak)
+    if real_out.exists():
+        real_out.rename(bak)
+    tmp_out.rename(real_out)
+    if bak.exists():
+        shutil.rmtree(bak)
+    OUT = real_out
+
+def _build():
 
     # ---- CC-Riddle 字谜：清洗去重（同谜面+谜底保留 human）----
     raw = [json.loads(l) for l in (DATA / "raw/CC-Riddle/CC-Riddle.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -238,13 +271,6 @@ def main():
     print(f"hanzi={len(hanzi_items)} shards={len(h_names)} sizes={min(h_sizes)}-{max(h_sizes)}B")
     print(f"corr={len(corr)} cases={len(cases)} extra={extra_size}B meta={meta_size}B")
     print(f"data total={total}B ({total/1024:.0f}KB)")
-
-    # 经验库 data/learning.json 也放在 data/ 下：重建数据后一并重生，避免被清空
-    try:
-        import build_learning
-        build_learning.main()
-    except Exception as e:
-        print(f"[warn] 经验库未重建（{e}）；可单独运行 python3 build_learning.py")
 
 if __name__ == "__main__":
     main()

@@ -398,3 +398,6 @@ main.wrap{position:relative;z-index:1;background:rgba(255,253,247,.97);border:1p
   .thinkVerdict.bad{color:#f0a294;background:#3a211c;border-color:#8a4a3d}
   .ocr-mini{background:rgba(60,48,28,.35)}
 }
+
+/* 移除图片按钮 v2.10.1 */
+.ocr-remove{margin-top:8px}
