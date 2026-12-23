@@ -24,7 +24,7 @@ function snippet(text) {
   return String(text || "").replace(/\s+/g, " ").trim().slice(0, 300);
 }
 /* 上游出错/非 JSON：透传状态码 + 摘要，前端据此分类提示 */
-function upstreamError(status, text, note, retryAfter) {
+function upstreamError(status, text, note) {
   const sn = snippet(text);
   const code = status >= 400 && status <= 599 ? status : 502;
   return json({
@@ -72,6 +72,7 @@ export async function onRequestPost({ request }) {
   try {
     const res = await fetch(url.toString(), {
       method: "POST",
+      redirect: "error",
       signal: ctrl.signal,
       headers: {
         "Content-Type": "application/json",

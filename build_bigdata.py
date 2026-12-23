@@ -14,9 +14,10 @@ BiRdQA 未收录：官方需填申请表单获取，无公开直下渠道。
 题库浏览只取当前页所在分片，关键词搜索/相似检索才并行取全部分片（SW 运行时缓存）。
 汉字字段精简为数组 [字, 拼音, 部件IDS, 部首, 笔画, 繁体(同形则空)]。
 """
-import json, pathlib, re, shutil
+import json, pathlib, re, shutil, tempfile, os
 
-DATA = pathlib.Path.home() / "workspace/dengmi-data"
+DATA = pathlib.Path(os.environ.get("DENGMI_DATA", pathlib.Path.home() / "workspace/dengmi-data"))
+KB = pathlib.Path(os.environ.get("DENGMI_KB", pathlib.Path.home() / "workspace/dengmi/灯谜知识库.json"))
 OUT = pathlib.Path(__file__).parent / "data"
 CHUNK = 2000
 VERSION = "2.1.0"
@@ -38,7 +39,7 @@ def shards(prefix, items):
     return names, sizes
 
 def main():
-    # 安全修复：构建前校验源文件齐全，生成到临时目录，全部成功后原子替换 data/，
+    # 安全修复：构建前校验源文件齐全，生成到临时目录，全部成功后切换 data/，
     # 构建中途失败不破坏现有数据。
     global OUT
     required = [DATA / "raw/CC-Riddle/CC-Riddle.jsonl",
@@ -47,31 +48,42 @@ def main():
                 DATA / "raw/chinese-xinhua/data/word.json",
                 DATA / "correspondence-tables.json",
                 DATA / "handbook01/cases.jsonl",
-                pathlib.Path.home() / "workspace/dengmi/灯谜知识库.json"]
+                KB]
     missing = [str(x) for x in required if not x.exists()]
     if missing:
         raise SystemExit("源文件缺失，终止构建（现有 data/ 未动）: " + ", ".join(missing))
     real_out = OUT
-    tmp_out = real_out.with_name(real_out.name + ".tmp")
-    if tmp_out.exists():
-        shutil.rmtree(tmp_out)
-    tmp_out.mkdir(parents=True)
-    OUT = tmp_out
-    try:
-        _build()
-    except BaseException:
-        shutil.rmtree(tmp_out, ignore_errors=True)
-        raise
-    # 原子替换：旧目录改名备份，新目录就位后删备份
-    bak = real_out.with_name(real_out.name + ".bak")
-    if bak.exists():
-        shutil.rmtree(bak)
-    if real_out.exists():
-        real_out.rename(bak)
-    tmp_out.rename(real_out)
-    if bak.exists():
-        shutil.rmtree(bak)
-    OUT = real_out
+    # Keep unrelated files (including the independent learning corpus).
+    with tempfile.TemporaryDirectory(dir=real_out.parent, prefix=".shards-") as scratch:
+        stage = pathlib.Path(scratch) / "next"
+        backup = real_out.with_name(real_out.name + ".backup")
+        if backup.exists():
+            raise FileExistsError(f"请检查未清理的上次构建备份: {backup}")
+        stage.mkdir()
+        try:
+            OUT = stage
+            _build()
+        finally:
+            OUT = real_out
+        if not (stage / "meta.json").is_file():
+            raise RuntimeError("分片索引未生成")
+        if real_out.exists():
+            for src in real_out.iterdir():
+                if src.name in ("meta.json", "extra.json") or re.fullmatch(
+                        r"(riddles|xiehouyu|hanzi)-\d+\.json", src.name):
+                    continue
+                if src.is_symlink():
+                    raise ValueError(f"请先检查数据目录中的符号链接: {src.name}")
+                (shutil.copytree if src.is_dir() else shutil.copy2)(src, stage / src.name)
+            real_out.rename(backup)
+        try:
+            stage.rename(real_out)
+        except BaseException:
+            if backup.exists():
+                backup.rename(real_out)
+            raise
+        if backup.exists():
+            shutil.rmtree(backup)
 
 def _build():
 
@@ -221,7 +233,7 @@ def _build():
         "不要对每次提问都承诺已经学会。"
     )
     # 新版知识库：analysisTemplate + 错题复盘纪律 + 实测确认答案（assistantGuess 是错答，绝不当标准答案）
-    kb = json.loads((pathlib.Path.home() / "workspace/dengmi/灯谜知识库.json").read_text(encoding="utf-8"))
+    kb = json.loads(KB.read_text(encoding="utf-8"))
     template = kb["devSpec"].get("analysisTemplate", {})
     discipline = (
         "错题复盘纪律（u44–u47，20条实测仅2.5/20）：三类错误——①整句会意不拆底（系统性错误）"
