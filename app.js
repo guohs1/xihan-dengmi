@@ -1323,7 +1323,7 @@ function parsePasteRiddle(text) {
   var raw = cleanMd(String(text || "")).trim().replace(/^\d+\s*[.、)]\s*/, "");
   if (!raw || raw.length > 600) return null;
   /* （提示：离合）这类括号内标签先展开成分段，避免切碎括号谜目 */
-  raw = raw.replace(/[（(【\[]\s*(提示|谜法|谜格|谜目|类别)\s*[：:]\s*([^）)】\]]+)[）)】\]]/g, "；$1：$2；");
+  raw = raw.replace(/[（(【\[]\s*(提示|注释|注|谜法|谜格|谜目|类别)\s*[：:]\s*([^）)】\]]+)[）)】\]]/g, "；$1：$2；");
   /* 多行粘贴时，单独成行的谜目/提示（如一行「打一字」、一行「离合」）也认 */
   if (raw.indexOf("\n") >= 0) raw = raw.split(/\n+/).map(function (ln) {
     var t = ln.trim();
@@ -1355,7 +1355,7 @@ function parsePasteRiddle(text) {
     s = String(s || "");
     return s.replace(/[（(【\[]([^）)】\]]{1,40})[）)】\]]/g, function (all, inner, offset) {
       inner = inner.trim();
-      var hm = inner.match(/^(?:提示|谜法|谜格|方法)\s*[：:]?\s*(.+)$/);
+      var hm = inner.match(/^(?:提示|注释|注|谜法|谜格|方法)\s*[：:]?\s*(.+)$/);
       if (hm && !hint) { hint = cleanSeg(hm[1]); found.push("提示"); return " "; }
       if (isCatText(inner) && !cat) { cat = inner; found.push("谜目"); return " "; }
       /* 句尾括号短语多半是谜目（如（节气一）（演员）（日常行为）（美酒别称））：括号在句尾、内文简短且非方位/方法词时拆为谜目，覆盖旧谜目 */
@@ -1374,25 +1374,42 @@ function parsePasteRiddle(text) {
       return all;
     });
   }
-  /* 1) 带冒号的标签分段（同行或多行都行，顺序不限） */
-  var labelRe = /(谜面|题目|谜目|类别|提示|谜法|谜格|方法|谜底|答案|解析|说明)\s*[：:]\s*/g;
+  /* 注释段提取方法词：「本谜离合法」→「离合法」；无方法词则去「本谜」等前缀保留原文（v2.11.1 并入） */
+  function hintFromNote(seg) {
+    var s = String(seg || "").replace(/^(本谜|此谜|该谜|本题)(采用|使用|运用|为|是)?\s*/, "").trim();
+    var ms = s.match(/(离合法|会意法|谐音法|借代法|象形法|增损法|减损法|减字法|加字法|方位取字法|方位法|拆字法|拼字法|积木法|半字法|选拼法|移位法|包含法|离合|会意|谐音|借代|象形|指事|形声|用典|双扣|多扣|[^\s，,；;、。]{1,6}格)/g);
+    if (!ms) return s;
+    var out = [];
+    ms.forEach(function (w) { if (out.indexOf(w) < 0 && !out.some(function (o) { return o.indexOf(w) >= 0; })) out.push(w); });
+    return out.join("、");
+  }
+  /* 1) 带冒号的标签分段（同行或多行都行，顺序不限）；「谜题：」同谜面，「注释：/注：」入提示（v2.11.1） */
+  var labelRe = /(谜面|谜题|题目|谜目|类别|提示|注释|注|谜法|谜格|方法|谜底|答案|解析|说明)\s*[：:]\s*/g;
   var labels = [], m;
-  while ((m = labelRe.exec(raw))) labels.push({ name: m[1], start: m.index, end: labelRe.lastIndex });
+  while ((m = labelRe.exec(raw))) {
+    /* 「标注：」等词中的「注」不是注释标签，跳过 */
+    if (m[1] === "注" && m.index > 0 && !/[\s；;，,、。·（(【\[]/.test(raw.charAt(m.index - 1))) continue;
+    labels.push({ name: m[1], start: m.index, end: labelRe.lastIndex });
+  }
   if (labels.length) {
     var pre = cleanSeg(raw.slice(0, labels[0].start));
     labels.forEach(function (lb, i) {
       var seg = cleanSeg(raw.slice(lb.end, i + 1 < labels.length ? labels[i + 1].start : raw.length));
       if (!seg) return;
-      if ((lb.name === "谜面" || lb.name === "题目") && !face) { face = seg; found.push("谜面"); }
+      if ((lb.name === "谜面" || lb.name === "谜题" || lb.name === "题目") && !face) { face = seg; found.push("谜面"); }
       else if ((lb.name === "谜目" || lb.name === "类别") && !cat) { cat = seg; found.push("谜目"); }
-      else if (lb.name === "提示" || lb.name === "谜法" || lb.name === "谜格" || lb.name === "方法") {
-        hint = hint ? hint + "；" + seg : seg; found.push("提示");
+      else if (lb.name === "提示" || lb.name === "注释" || lb.name === "注" || lb.name === "谜法" || lb.name === "谜格" || lb.name === "方法") {
+        seg = hintFromNote(seg);
+        if (seg) { hint = hint ? hint + "；" + seg : seg; found.push("提示"); }
       }
       /* 谜底/答案/解析/说明段落忽略，不填进题目栏 */
     });
     if (!face && pre && pre.length <= 120) face = pre;
   } else {
-    face = cleanSeg(raw);
+    /* 无冒号前缀「谜题 柚子没货了…」也剥离 */
+    var stripped = raw.replace(/^(谜题|题目)\s+/, "");
+    if (stripped !== raw) found.push("谜面");
+    face = cleanSeg(stripped);
   }
   if (!face) return null;
   /* 2) 谜面/谜目段里再拆括号谜目、括号提示 */
@@ -1447,7 +1464,7 @@ function bindPasteSplit(faceId, catId, hintId) {
   function manualSplit() {
     var v = faceEl.value.trim(); if (!v) return;
     var p = parsePasteRiddle(v);
-    if (!p || (!p.cat && !p.hint) || p.face === v) return;
+    if (!p || (!p.cat && !p.hint && p.found.indexOf("谜面") < 0) || p.face === v) return;
     faceEl.value = p.face;
     if (p.cat) catEl.value = p.cat;
     if (hintEl && p.hint) hintEl.value = p.hint;
