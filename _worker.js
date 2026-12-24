@@ -1,5 +1,4 @@
-/* Pages advanced mode worker: /api/llm -> BYOK proxy, else static assets.
-   与 functions/api/llm.js 同源（Git 部署走 _worker.js，改代理时两处同步）。 */
+// Generated via node build_worker.mjs from functions/api/llm.js. Do not edit directly.
 /* Cloudflare Pages Function: POST /api/llm
    BYOK 代理：用户自带 Key，只过路转发给模型厂商，不落盘、不记录 Key。
    基本防护：仅 https、拦截内网地址、参数校验、单 IP 内存限流（尽力而为）。
@@ -38,7 +37,7 @@ function upstreamError(status, text, note) {
   }, code);
 }
 
-async function onRequestPost(request) {
+async function onRequestPost({ request }) {
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
   const now = Date.now();
   const arr = (hits.get(ip) || []).filter((t) => now - t < WINDOW_MS);
@@ -74,6 +73,7 @@ async function onRequestPost(request) {
   try {
     const res = await fetch(url.toString(), {
       method: "POST",
+      redirect: "error",
       signal: ctrl.signal,
       headers: {
         "Content-Type": "application/json",
@@ -133,7 +133,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/api/llm") {
-      if (request.method === "POST") return onRequestPost(request);
+      if (request.method === "POST") return onRequestPost({request});
       if (request.method === "GET") return onRequestGet();
       return json({ error: { message: "method not allowed" } }, 405);
     }

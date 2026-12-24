@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """从 ~/workspace/dengmi/灯谜知识库.json 生成站点精简数据 data.js。
 例谜从 units.points 中手工摘录（面→底），标注来源单元；经典例谜为整理者补充并注明。"""
-import json, pathlib
+import json, pathlib, os
 
-SRC = pathlib.Path.home() / "workspace/dengmi/灯谜知识库.json"
+SRC = pathlib.Path(os.environ.get("DENGMI_KB", pathlib.Path.home() / "workspace/dengmi/灯谜知识库.json"))
 OUT = pathlib.Path(__file__).parent / "data.js"
 d = json.loads(SRC.read_text(encoding="utf-8"))
 
