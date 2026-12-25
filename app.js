@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.12.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.13.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -82,10 +82,23 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "2.12.3";
+var VER = "2.13.0";
 /* 缓存拆版（v2.12.3）：题库分片用数据自己的版本，不随 app 升版失效；
    重建大题库（build_bigdata）时同步升 DATA_VER，重建经验库（build_learning）时升 LEARN_VER */
-var DATA_VER = "2.1.0", LEARN_VER = "2.5.1";
+var DATA_VER = "2.1.0", LEARN_VER = "2.6.0";
+/* 知识库清理（v2.13.0）：字谜27415+歇后语14032移出默认解谜流程、独立归档（题库页仍可浏览）；
+   例谜无解析1068条已物理删除（备份保留）；内置经验32条待重新审核不注入；个人纠错完整保留。
+   以下为注入门控：对应表/知识单元/方法/部件只让高价值、明确触发的条目进解谜流程。 */
+var SOLVE_UNIT_IDS = {}; /* 解谜流程只用规则类单元，教学/审计/开发类只作资料页浏览 */
+["u01","u02","u03","u04","u05","u06","u07","u08","u13","u14","u15","u16","u17","u21","u25",
+ "u28","u29","u30","u41","u44","u45","u46","u47","u90","u91","u92","u93"]
+ .forEach(function (id) { SOLVE_UNIT_IDS[id] = 1; });
+var METHOD_CORE = {}; /* 40法合并为8个核心算子组注入提示词（方法库浏览仍保留40法） */
+[["拼合增损","m01 m02 m03 m04 m38"],["取部方位","m05 m06 m07 m08 m11 m36"],
+ ["移位变形","m09 m10 m39"],["会意语义","m15 m16 m17 m18 m20 m23 m24 m29 m40"],
+ ["借代用典","m19 m25"],["声音提音义","m26 m27 m28 m32 m33"],
+ ["逻辑运算","m12 m13 m21 m22 m30 m37"],["多重抵消","m31 m34 m35"]]
+ .forEach(function (g) { g[1].split(" ").forEach(function (id) { METHOD_CORE[id] = g[0]; }); });
 
 /* v2.10.0 培养式系统提示词：站内 AI 解谜助手的“训练大纲”。 */
 var SOLVE_SYSTEM_PROMPT = [
@@ -160,9 +173,22 @@ function plainPinyin(py) {
     .replace(/[̀-ͯ]/g, "").replace(/ü/g, "u").replace(/ɡ/g, "g");
 }
 /* 对应表线索命中：多字词优先，单字对应只作线索（限量展示） */
-function corrHits(face, extra) {
+function corrEligible(e, cat, hint) {
+  var ctx = String(cat || "") + " " + String(hint || "");
+  if (e.w.length >= 2 && (/^借代集/.test(e.k) || e.k === "年龄别称" ||
+      e.k === "五行生克" || e.k === "地支生肖")) return true; /* 默认高价值池 */
+  if (/城市别称|地名简称/.test(e.k)) return /地名|城市|简称|省|市|地区|地理/.test(ctx);
+  if (e.k === "年龄别称") return /年龄|岁|称谓/.test(ctx);
+  if (/地支|生肖/.test(e.k)) return /生肖|地支|属相/.test(ctx);
+  if (/五行|天干/.test(e.k)) return /五行|天干|五色|五方/.test(ctx);
+  if (e.k === "简繁示例") return /简繁|繁体|简体/.test(ctx);
+  return e.w.length >= 3; /* 其余只留明确多字触发，单字对应不再默认注入 */
+}
+function corrHits(face, extra, cat, hint) {
   if (!extra) return [];
-  var hits = extra.corr.filter(function (e) { return face.indexOf(e.w) >= 0; });
+  var hits = extra.corr.filter(function (e) {
+    return corrEligible(e, cat, hint) && face.indexOf(e.w) >= 0;
+  });
   var multi = hits.filter(function (e) { return e.w.length >= 2; }).slice(0, 10);
   var single = hits.filter(function (e) { return e.w.length < 2; }).slice(0, 6);
   return multi.concat(single).slice(0, 12);
@@ -185,7 +211,8 @@ function signalHits(face, cat, extra) {
    用户为谜题补一条解析，系统就要读懂它、把题与解析存进题库，并在之后的解题里调用。 */
 var LEARN_KEY = "dengmi_learn";
 var LEARN_STATE = null;      // 学习模型（惰性构建）
-var _learnCorpus = null;     // data/learning.json 的 items
+var _learnCorpus = null;     // data/learning.json 中已审核生效的 items
+var _learnPending = 0;       // 待重新审核的内置经验条数（不注入）
 var _learnLoading = null;
 var LEARN_FLASH = "";
 var LEARN_EDIT = -1; // 正在编辑的我的题库下标（-1=新增）        // 页面操作后的提示（重渲染后仍显示）
@@ -262,7 +289,12 @@ function learnSaveLocal(st, metadataOnly) {
 function loadLearning() {
   if (_learnLoading) return _learnLoading;
   _learnLoading = fetchJSON("data/learning.json").then(function (d) {
-    _learnCorpus = (d && d.items) || [];
+    var all = (d && d.items) || [];
+    _learnCorpus = all.filter(function (x) {
+      return x && String(x.explain || "").trim() &&
+        (x.state === "approved" || x.enabled === true);
+    });
+    _learnPending = all.length - _learnCorpus.length;
     LEARN_STATE = null;
     return d;
   }).catch(function () { _learnLoading = null; _learnCorpus = []; LEARN_STATE = null; return { items: [] }; });
@@ -445,9 +477,9 @@ function learnTokens(f) {
 }
 /* 构建学习模型：条目 + 线索规律（词→方法计数）+ 谜目先验 + 策略版本 */
 function buildLearnModel(corpus, local, enabled) {
-  var items = learnItemsOf(local, "mine"), seen = {};
+  var items = learnItemsOf(local, "mine").filter(function (x) { return x.explain.trim(); }), seen = {};
   items.forEach(function (x) { seen[faceKey(x.face, x.cat)] = 1; });
-  learnItemsOf(corpus, "corpus").forEach(function (x) {
+  learnItemsOf(corpus, "corpus").filter(function (x) { return x.explain.trim(); }).forEach(function (x) {
     var k = faceKey(x.face, x.cat);
     if (seen[k]) return;
     seen[k] = 1;
@@ -963,7 +995,7 @@ function replayAccuracy(model, extra, opts) {
   list.forEach(function (it) {
     if (!it.methods.length) return;
     n++;
-    var corr = corrHits(it.face, extra), sig = signalHits(it.face, it.cat, extra);
+    var corr = corrHits(it.face, extra, it.cat), sig = signalHits(it.face, it.cat, extra);
     var tokMap = {};
     it.tokens.forEach(function (x) { tokMap[x] = 1; });
     var exclude = opts.holdout ? null
@@ -1076,7 +1108,9 @@ function partsFor(face, limit) {
   var scored = [];
   D.parts.forEach(function (p) {
     var best = 0, hit = "";
+    if (!String(p.op || "").trim()) return;
     p.triggers.forEach(function (t) {
+      if (t.length < 2) return; /* 单字触发易锚定，不进注入 */
       var sc = 0;
       if (f.indexOf(t) >= 0) sc = t.length >= 3 ? t.length * 3 : (t.length === 2 ? 5 : 1.6);
       else if (t.length >= 2 && t.length <= 3 && f.indexOf(t[0]) >= 0 && /[后下前上中边头尾首末里外]/.test(t) &&
@@ -1100,7 +1134,7 @@ function similarRiddles(face, cat, methodIds, limit) {
 var f = norm(face); if (!f) return [];
 var fSet = {}, fBi = bigrams(f);
 f.split("").forEach(function (c) { fSet[c] = 1;});
-var scored = D.riddles.map(function (r) {
+var scored = D.riddles.filter(function (r) { return String(r.explain || "").trim(); }).map(function (r) {
 var rf = norm(r.face), score = 0, why = [];
 if (rf === f) { score += 100; why.push("题库原题");}
 else if (rf.indexOf(f) >= 0 || f.indexOf(rf) >= 0) { score += 55; why.push("谜面互含");}
@@ -1120,7 +1154,7 @@ return scored.slice(0, limit || 8);
 }
 function searchUnits(kw) {
 kw = String(kw || "").trim(); if (!kw) return [];
-return D.units.filter(function (u) {
+return D.units.filter(function (u) { return SOLVE_UNIT_IDS[u.id]; }).filter(function (u) {
 var hay = u.title + u.summary + u.section + u.points.join(" ") +
 (u.io? u.io.cueWords.join(" ") + u.io.operation + u.io.input + u.io.output: "");
 return hay.indexOf(kw) >= 0;
@@ -1157,22 +1191,8 @@ function bigSimilar(face, cat, methodIds, extra, big) {
       explain: x.r.explain, source: "站内例谜 · " + x.r.source, kind: "例谜",
       score: x.score, why: x.why };
   });
-  (big.riddles || []).forEach(function (it) {
-    var sc = scoreFace(f, fSet, fBi, it[3] || norm(it[0]));
-    if (sc.score < 14) return;
-    if (cat && /笔字|打一字/.test(cat)) sc.score += 6;
-    out.push({ face: it[0], cat: "打一字", answer: it[1], methods: [], explain: "",
-      source: "CC-Riddle 字谜 · " + (it[2] === "h" ? "human（人工）" : "gen（生成）"),
-      kind: "字谜", score: Math.round(sc.score * 10) / 10, why: sc.why });
-  });
-  (big.xiehouyu || []).forEach(function (it) {
-    var sc = scoreFace(f, fSet, fBi, it[2] || norm(it[0]));
-    if (sc.score < 14) return;
-    out.push({ face: it[0], cat: "歇后语", answer: it[1], methods: [], explain: "",
-      source: "chinese-xinhua 歇后语", kind: "歇后语",
-      score: Math.round(sc.score * 10) / 10, why: sc.why });
-  });
-  if (extra) extra.cases.forEach(function (c) {
+  /* 字谜/歇后语已移出默认解谜流程（独立归档，题库页浏览），不再参与相似检索与注入 */
+  if (extra) extra.cases.filter(function (c) { return c.status === "user_key" && String(c.explanation || "").trim(); }).forEach(function (c) {
     var sc = scoreFace(f, fSet, fBi, norm(c.clue));
     if (sc.score < 14) return;
     if (cat && c.target === cat) sc.score += 10;
@@ -1250,8 +1270,8 @@ function hanziChecks(face, cat, sims, hanzi) {
     hanzi.list.forEach(function (it) {
       var ch = it[0];
       if (f.indexOf(ch) >= 0) return;
+      if (!it[4] || !it[2] || String(it[2]).indexOf("？") >= 0) return; /* 笔画0/分解未知不作候选 */
       if (need && it[4] !== need) return;
-      if (!it[2]) return;
       var overlap = decompParts(it[2]).filter(function (c) { return faceParts[c]; });
       if (overlap.length >= (need ? 1 : 2))
         compCands.push({ ch: ch, strokes: it[4], decomp: it[2], overlap: overlap });
@@ -1752,7 +1772,7 @@ var saved = store("dengmi_saved") || [];
 app.innerHTML =
 "<h1>溪寒灯谜</h1>" +
 '<p class="lede">灯谜辅助答题资料站：存放全部猜谜方法（七大类 40 法 + 谜格体系）与大题库' +
-"（字谜 2.7 万 + 歇后语 1.4 万 + 汉字库，分片按需加载）。把谜面粘进来，站内先用线索词、对应表与相似例谜检索“已学会的经验”，" +
+"（字谜 2.7 万 + 歇后语 1.4 万已独立归档浏览、不进默认解谜；汉字库保留校验）。把谜面粘进来，站内先用线索词、对应表与相似例谜检索“已学会的经验”，" +
 "并用汉字库离线校验笔画与部件；接入你自己的大模型后，可在此基础上智能作答。" +
 "你为谜题补的每条解析都会入库并沉淀成线索规律（<a href=\"#/learn\">经验库</a>），越用越会。" + "</p>" +
 '<form class="bigsearch" id="homeSearch"><span class="strip" aria-hidden="true">元宵灯谜</span>' +
@@ -1777,7 +1797,7 @@ card("#/solve", "AI 解谜助手（主入口）", "输入谜面+谜目：检索�
 card("#/learn", "经验库 · 自我迭代", "补一条解析系统就学会：入库、生成线索规律、回放自评、解题复盘") +
 card("#/think", "思考复盘 · 按模型分类", "每次 AI 调用的完整思考过程只存本机，可按模型筛选、导出 MD 复盘迭代") +
 card("#/methods", "方法库", "七大类 40 法 + 谜格体系完整存放，算子、线索词、例谜、关系跳转") +
-card("#/bank", "题库", "字谜 2.7 万 / 歇后语 1.4 万 / 例谜（含手册29例）/ 我的题库，分页浏览搜索") +
+card("#/bank", "题库", "字谜 2.7 万 / 歇后语 1.4 万（归档浏览）/ 有解析例谜 / 我的题库，分页浏览搜索") +
 card("#/ai", "AI 出谜（辅助）", "用你接入的模型按方法出谜；非核心功能") +
 card("#/settings", "模型设置", "自选渠道填 API Key，只存本机浏览器") +
 card("#/help", "使用说明", "怎么查、数据来源与缺口、PWA 添加到桌面、隐私说明") +
@@ -1829,8 +1849,8 @@ var initHint = qs.get("hint") || draft.hint || "";
 if (hasQs) saveDraft(parsed.face, parsed.cat, initHint);
 var cfg = llmCfg();
 app.innerHTML = crumb([["AI 解谜助手"]]) + "<h1>AI 解谜助手</h1>" +
-'<p class="lede">输入谜面与谜目：站内检索线索词/迁移信号/对应表命中的候选方法、字谜+歇后语+例谜相似检索、' +
-"汉字库笔画与部件离线校验（大题库分片按需加载，首次检索稍等）；" +
+'<p class="lede">输入谜面与谜目：站内检索线索词/迁移信号/对应表命中的候选方法、有解析例谜相似检索、' +
+"汉字库笔画与部件离线校验（字谜/歇后语已独立归档，只在题库页浏览）；" +
 (cfg.key? "已接入模型，可在此基础上智能作答。":
 '尚未接入模型——先看站内检索结果，去 <a href="#/settings">模型设置</a> 填自己的 Key 可解锁完整作答。') + "</p>" +
 '<form class="bigsearch" id="solveForm"><span class="strip" aria-hidden="true">元宵灯谜</span>' +
@@ -1847,14 +1867,14 @@ el("cat").value = p.cat;
 var out = el("solveOut");
 if (!p.face) { out.innerHTML = '<div class="notice">先输入谜面。也可以去<a href="#/bank">题库</a>浏览，或在<a href="#/methods">方法库</a>查方法。</div>'; return;}
 var seq = ++runSeq;
-out.innerHTML = '<div class="notice">正在加载大题库分片并检索（字谜/歇后语/汉字库/对应表）…</div>';
+out.innerHTML = '<div class="notice">正在检索站内经验（例谜/汉字库/对应表）…</div>';
 var t0 = performance.now();
-Promise.all([loadExtra(), loadKind("riddles"), loadKind("xiehouyu"), loadHanzi(), loadLearning()])
+Promise.all([loadExtra(), loadHanzi(), loadLearning()])
 .then(function (parts) {
 if (seq!== runSeq) return;
-var extra = parts[0], big = { riddles: parts[1], xiehouyu: parts[2]}, hanzi = parts[3];
+var extra = parts[0], big = {}, hanzi = parts[1];
 var tLoad = performance.now();
-var corr = corrHits(p.face, extra);
+var corr = corrHits(p.face, extra, p.cat, p.hint);
 var signals = signalHits(p.face, p.cat, extra);
 var recs = recommendMethods(p.face, p.cat, extra, corr, signals, null, null, p.hint);
 var recIds = recs.map(function (r) { return r.id;});
@@ -1870,7 +1890,7 @@ var loadMs = Math.round(tLoad - t0);
 var exacts = sims.filter(function (x) { return x.score >= 100;});
 var html = '<p class="meta">谜面「' + esc(p.face) + "」" + (p.cat? " · 谜目「" + esc(p.cat) + "」": "") +
 (p.hint? " · 提示「" + esc(p.hint) + "」": "") +
-" · 大题库检索用时约 " + ms + " ms（分片加载 " + loadMs + " ms，缓存后近乎为零）" +
+" · 站内检索用时约 " + ms + " ms（分片加载 " + loadMs + " ms，缓存后近乎为零）" +
 " · 经验库 " + (lm? lm.items.length: 0) + " 条解析 / " + (lm? Object.keys(lm.cues).length: 0) +
 " 条线索规律（策略 " + esc(lm? lm.strategy: "-") + "）" +
 ' · <a href="#/learn">去补解析让它学</a></p>';
@@ -1902,9 +1922,9 @@ secRecs += shownRules.length ? '<p class="meta">已学规律命中：' + shownRu
     : ("「" + r.token + "」→ " + methodName(r.method) + "（" + r.n + " 例）"));
 }).join("；") + "。规律只调候选顺序，不作答案证据。</p>" : "";
 }
-secSims += "<h2>相似检索（字谜 2.7 万 + 歇后语 1.4 万 + 例谜）</h2>";
+secSims += "<h2>相似检索（有解析例谜 + 我的题库）</h2>";
 secSims += sims.length? SIM_TABLE_HEAD + sims.map(simRow).join("") + "</table>"
-: '<div class="notice">大题库暂无足够相似的条目。方法推荐与 AI 作答仍可参考。</div>';
+: '<div class="notice">站内暂无足够相似的有解析条目。方法推荐与 AI 作答仍可参考。</div>';
 secHanzi += "<h2>汉字离线校验（笔画 / 部件 / 谐音）</h2>";
 secHanzi += '<p class="meta">谜面逐字：' + hz.faceInfo.map(function (x) {
 return x.ch + (x.strokes? "（" + x.strokes + "画" + (x.decomp? " " + x.decomp: "") +
@@ -1984,7 +2004,7 @@ aiSolve(p, { recs: recs, sims: sims, corr: corr, signals: signals, hz: hz, extra
 };
 }).catch(function (err) {
 if (seq!== runSeq) return;
-out.innerHTML = '<div class="notice">大题库加载失败：' + esc(err.message) +
+out.innerHTML = '<div class="notice">站内数据加载失败：' + esc(err.message) +
 "。请检查网络后重试；方法库与站内例谜仍可查阅。</div>";
 });
 }
@@ -2003,7 +2023,11 @@ out.innerHTML = '<div class="notice lantern-loading"><span class="flame">🏮</s
 '<pre class="streambox" id="aiStream" hidden></pre><button type="button" class="btn plain" id="cancelSolve">停止作答</button>';
 el("cancelSolve").onclick=function(){ cancel.abort(); this.disabled=true; this.textContent="已停止"; };
 /* v2.10.0 上下文精简：去重（已学⊂相似只留一份）、限量（部件14→6、信号+对应表合计≤4、 */
-var methodCtx = ctx.recs.slice(0, 3).map(function (r) {
+var _coreSeen = {}, _coreRecs = ctx.recs.filter(function (r) {
+  var g = METHOD_CORE[r.id] || r.id;
+  if (_coreSeen[g]) return false; _coreSeen[g] = 1; return true;
+});
+var methodCtx = _coreRecs.slice(0, 3).map(function (r) {
 var u = unitById[r.id];
 return "- " + u.title + "（" + r.reasons.slice(0, 2).join("；") + "）" +
 (u.io? " 操作:" + u.io.operation : " " + u.summary);
@@ -2443,7 +2467,7 @@ function viewBank(qs) {
   var PAGE = 50;
   app.innerHTML = crumb([["题库"]]) + "<h1>题库</h1>" +
     '<p class="lede">全量浏览与搜索：字谜（CC-Riddle，human 人工 / gen 生成可筛）、歇后语、' +
-    "例谜（站内例谜 + 手册01 的 29 例，状态如实标注）。分片按需加载：浏览只取当前页所在分片，搜索才取全部分片。" +
+    "例谜（有解析站内例谜 + 手册01 的 29 例，状态如实标注；无解析例谜已删除）。字谜/歇后语为独立归档，只浏览搜索、不参与默认解谜。分片按需加载：浏览只取当前页所在分片，搜索才取全部分片。" +
     "「我的题库」是你在经验库里添加或确认过的谜题，解题时同样参与检索。谜底默认隐藏，点开核对。</p>" +
     '<div class="tabs" role="tablist">' +
     [["riddles", "字谜"], ["xiehouyu", "歇后语"], ["example", "例谜（含手册29例）"], ["mine", "我的题库"]].map(function (t) {
@@ -2865,7 +2889,7 @@ function viewLearn() {
     '<div class="stat"><b>' + acc + "%</b><span>判定准确率</span></div>" +
     '<div class="stat"><b>' + esc(model.strategy) + "</b><span>当前策略版本</span></div>" +
     "</div>" +
-    '<p class="meta">策略版本随经验条目与规律自动变化（' + esc(model.strategy) + ' = 条目数.规律数.指纹）；' +
+    '<p class="meta">内置经验 ' + _learnPending + ' 条待重新审核，暂不参与解谜；个人题库与纠错记录完整保留。策略版本随经验条目与规律自动变化（' + esc(model.strategy) + ' = 条目数.规律数.指纹）；' +
     "每次加解析都会生成新策略，并在下方「回放自评」里重算方法推荐命中率。</p>" +
 
     "<h2>① 添加谜题与解析（系统随即学习）</h2>" +

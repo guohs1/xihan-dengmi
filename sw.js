@@ -1,10 +1,10 @@
-/* 溪寒灯谜 Service Worker v2.12.3 — 缓存拆版：app 缓存随前端升版，题库 data 缓存用数据版本，
+/* 溪寒灯谜 Service Worker v2.13.0 — 缓存拆版：app 缓存随前端升版，题库 data 缓存用数据版本，
    前端小修复不再作废 2.25MB 题库分片缓存。资源 ?v= 只升改动过的文件。 */
-var APP_CACHE = "dengmi-app-v2.12.3";
+var APP_CACHE = "dengmi-app-v2.13.0";
 var DATA_CACHE = "dengmi-data-v2.1.0"; /* 与 app.js DATA_VER 同步；learning.json 以 ?v=LEARN_VER 区分 */
 var ASSETS = [
   "./", "./index.html", "./style.css?v=2.12.2", "./coach.js?v=2.12.2", "./app.js?v=2.12.3",
-  "./data.js?v=2.12.2", "./lantern-bg.js?v=2.12.2", "./manifest.webmanifest", "./assets/icon.svg"
+  "./data.js?v=2.13.0", "./lantern-bg.js?v=2.12.2", "./manifest.webmanifest", "./assets/icon.svg"
 ];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(APP_CACHE).then(function (c) { return c.addAll(ASSETS); })
