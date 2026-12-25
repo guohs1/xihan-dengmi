@@ -42,7 +42,7 @@ async function rounds({cfg,p,ctx,local,mode="auto",deep=false,signal,onDelta},se
     if (assist) trace.materials=pack.blocks;
     let r;
     try {
-      r=await callLLMJSON(cfg,messages,8000,interrupted?undefined:onDelta,{
+      r=await callLLMJSON(cfg,messages,393216,interrupted?undefined:onDelta,{
         requireSteps:true,face:p.face,cat:p.cat,hint:p.hint,signal,pool,single:true,session
       });
     } catch(e) {

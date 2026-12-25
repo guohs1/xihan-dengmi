@@ -48,7 +48,7 @@ async function onRequestPost({ request }) {
   try { body = await request.json(); } catch { return json({ error: { message: "请求体不是 JSON" } }, 400); }
   const { baseUrl, model, key, messages } = body || {};
   const wantStream = body?.stream === true;
-  const maxTokens = Math.min(Math.max(parseInt(body?.max_tokens) || 600, 1), 16000);
+  const maxTokens = Math.min(Math.max(parseInt(body?.max_tokens) || 600, 1), 393216);
   const temperature = typeof body?.temperature === "number"
     ? Math.min(Math.max(body.temperature, 0), 2) : 0.25;
   if (!baseUrl || !model || !key || !Array.isArray(messages) || !messages.length)
