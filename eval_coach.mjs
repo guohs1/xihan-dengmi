@@ -33,8 +33,11 @@ assert.equal(rejected.answerOrigin,undefined);
 assert.equal(req.length,1);
 replies=['缺货不是医疗用语'];
 await assert.rejects(ask(),/JSON/);
-replies=[Response.json({choices:[{message:{content:'',reasoning_content:JSON.stringify(correct)}}]})];
-await assert.rejects(ask(),/正文/);
+/* v2.12.2: empty content triggers one exempt recovery with larger max_tokens */
+replies=[Response.json({choices:[{message:{content:'',reasoning_content:JSON.stringify(correct)}}]}),correct];
+assert.equal((await ask()).answer,'黄体');
+replies=[Response.json({choices:[{message:{content:'',reasoning_content:'x'}}]}),Response.json({choices:[{message:{content:'',reasoning_content:'x'}}]})];
+await assert.rejects(ask(),/正文|未返回/);
 replies=[bad,correct];
 assert.equal((await ask({...opts,budget:3})).answer,'黄体');
 assert.ok(req.every(x=>!JSON.stringify(x).includes('不得更改')));
@@ -45,7 +48,7 @@ assert.equal((await ask()).decision,'unresolved');
 const sse=t=>new Response('data: '+JSON.stringify({choices:[{delta:t}]})+'\n\ndata: [DONE]\n\n',
   {headers:{'Content-Type':'text/event-stream'}});
 const stream=()=>L.think.callJSON(cfg,[],3000,()=>{},opts);
-replies=[sse({reasoning_content:JSON.stringify(correct)})];
+replies=[sse({reasoning_content:JSON.stringify(correct)}),sse({reasoning_content:'x'})];
 await assert.rejects(stream(),/没有|未返回/);
 replies=[sse({reasoning_content:JSON.stringify(bad),content:JSON.stringify(correct)})];
 assert.equal((await stream()).answer,'黄体');

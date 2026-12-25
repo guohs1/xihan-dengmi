@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.12.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.12.2 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -82,7 +82,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "2.12.1";
+var VER = "2.12.2";
 
 /* v2.10.0 培养式系统提示词：站内 AI 解谜助手的“训练大纲”。 */
 var SOLVE_SYSTEM_PROMPT = [
@@ -2053,7 +2053,7 @@ var user = "谜面：" + p.face + "\n谜目：" + (p.cat || "未给出") + "\n" 
 
 (hzCtx ? "\n汉字校验：\n" + hzCtx + "\n" : "") +
 (engineText ? "\n本机离合试算（位置从1开始，不计标点；须另验字形和谜目）：\n"+engineText+"\n" : "") + SOLVE_FORMAT;
-callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 3000, streamRender("aiStream"), { requireSteps: true, face: p.face, cat: p.cat, hint: p.hint,
+callLLMJSON(cfg, [{ role: "system", content: sys}, { role: "user", content: user}], 8000, streamRender("aiStream"), { requireSteps: true, face: p.face, cat: p.cat, hint: p.hint,
   signal:cancel.signal, budget: deep?3:1, think: { kind: "智能作答", face: p.face, cat: p.cat, hint: p.hint || "" } })
 .then(function (r) {
 if (el("aiSolveOut") !== out) return;
@@ -2272,7 +2272,7 @@ el("followSend").onclick = function () {
     '<pre class="streambox" id="followStream' + roundNo + '" hidden></pre>';
   roundsEl.appendChild(slot);
   setFb(fbF, "");
-  callLLMJSON(cfgF, followMessages(p, r, followRounds, question), 3000,
+  callLLMJSON(cfgF, followMessages(p, r, followRounds, question), 8000,
     streamRender("followStream" + roundNo),
     { requireSteps: true, face: p.face, cat: p.cat, hint: p.hint,
       think: { kind: "追问修正", face: p.face, cat: p.cat, hint: p.hint || "" } })
@@ -4116,12 +4116,13 @@ function llmText(v) {
 }
 function llmReasoning(o) { return o ? llmText(o.reasoning_content || o.reasoning) : ""; }
 function callLLMOnce(cfg, messages, maxTokens, onDelta) {
+  cfg._recovered = false;
   /* OpenRouter 推理模型思考占额度：抑制思考强度且不回传思考，防 max_tokens 被思考耗尽写不到 JSON。 */
   var useReasoning = !_paramBadReasoning[cfg.baseUrl + "|" + cfg.model] && (cfg.provider === "openrouter" || /openrouter\.ai/i.test(cfg.baseUrl || "") || /qwen|glm|deepseek-r1|reason|think/i.test(cfg.model || ""));
   var attemptStart = 0;
-  function attempt(stream, withReasoning) {
+  function attempt(stream, withReasoning, exempt, tokens) {
     if (cfg._signal?.aborted) throw new Error("已取消");
-    if (cfg._budget) {
+    if (cfg._budget && !exempt) {
       if (!cfg._budget.left) throw new Error("已达本轮请求上限。");
       cfg._budget.left--;
     }
@@ -4131,11 +4132,11 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
     if (cfg.mode === "proxy") {
       url = "/api/llm";
       payload = { baseUrl: cfg.baseUrl, model: cfg.model, key: cfg.key,
-                  messages: messages, temperature: 0.25, max_tokens: maxTokens || 600, stream: !!stream };
+                  messages: messages, temperature: 0.25, max_tokens: tokens || maxTokens || 600, stream: !!stream };
     } else {
       url = cfg.baseUrl + "/chat/completions";
       payload = { model: cfg.model, messages: messages, temperature: 0.25,
-                  max_tokens: maxTokens || 600, stream: !!stream };
+                  max_tokens: tokens || maxTokens || 600, stream: !!stream };
     }
     if (withReasoning) { payload.reasoning = { effort: "low", exclude: true }; payload.enable_thinking = false; }
     var ctrl = ("AbortController" in window) ? new AbortController() : null;
@@ -4175,7 +4176,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
         var content = llmText(msg && msg.content);
         var reasoning = llmReasoning(msg);
         thinkNote(cfg._thinkCtx, cfg, messages, content, reasoning, Date.now() - attemptStart, "非流式");
-        if (!content) throw new Error("模型没有返回最终正文，请检查输出长度。");
+        if (!content) { var _ee=new Error("模型没有返回最终正文（思考占满输出额度）"); _ee.code="EMPTY_CONTENT"; throw _ee; }
         if (onDelta) onDelta(content, reasoning);
         if (j.choices[0].finish_reason === "length") content += "\n[[FINISH_LENGTH]]";
         return content;
@@ -4189,7 +4190,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   }
   function readSSE(res, arm, onDelta) {
     var reader = res.body.getReader(), dec = new TextDecoder();
-    var buf = "", content = "", reasoning = "", sawData = false;
+    var buf = "", content = "", reasoning = "", sawData = false, finishReason = "";
     function handleLine(line) {
       line = line.trim();
       if (line.indexOf("data:") !== 0) return;
@@ -4197,7 +4198,9 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
       if (!data || data === "[DONE]") return;
       var j; try { j = JSON.parse(data); } catch (e) { return; }
       if (j.error) throw new Error(((j.error.message || j.error) + "") + "（流式中途报错）");
-      var d = j.choices && j.choices[0] && j.choices[0].delta;
+      var ch = j.choices && j.choices[0];
+      if (ch && ch.finish_reason) finishReason = ch.finish_reason;
+      var d = ch && (ch.delta || ch.message || (ch.text ? { content: ch.text } : null));
       if (!d) return;
       sawData = true;
       var rd = llmReasoning(d), cd = llmText(d.content);
@@ -4212,9 +4215,10 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
           if (buf) buf.split("\n").forEach(handleLine);
           thinkNote(cfg._thinkCtx, cfg, messages, content, reasoning, Date.now() - attemptStart, "流式");
 
-          if (!content) throw new Error(sawData
-            ? "模型未返回内容（流式只有空分片）"
-            : "模型未返回内容（流式无数据）");
+          if (!content) { var _se=new Error(sawData
+            ? "模型未返回内容（流式只有空分片" + (reasoning ? "，思考 " + reasoning.length + " 字占满额度" : "") + "）"
+            : "模型未返回内容（流式无数据）"); _se.code="EMPTY_CONTENT"; throw _se; }
+          if (finishReason === "length") content += "\n[[FINISH_LENGTH]]";
           return content;
         }
         arm();
@@ -4243,10 +4247,18 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
       throw err;
     });
   }
-  if (!onDelta) return tryAttempt(false);
-  var got = false, userOnDelta = onDelta;
-  onDelta = function (c, r) { if (c || r) got = true; userOnDelta(c, r); };
+  var got = false, gotContent = false, userOnDelta = onDelta;
+  if (onDelta) onDelta = function (c, r) { if (c || r) got = true; if (c) gotContent = true; userOnDelta(c, r); };
+  /* 正文为空（思考占满额度）：豁免预算、加大额度流式重试一次，不算作答次数 */
+  function recover(err) {
+    if (cfg._signal?.aborted || gotContent || err.code !== "EMPTY_CONTENT" || cfg._recovered) throw err;
+    cfg._recovered = true;
+    var big = Math.min(16000, Math.max(8000, (maxTokens || 600) * 2));
+    return attempt(true, useReasoning, true, big);
+  }
+  if (!onDelta) return tryAttempt(false).catch(recover);
   return tryAttempt(true).catch(function (err) {
+    if (err.code === "EMPTY_CONTENT") return recover(err);
     /* 已出字后失败不回退（避免重复计费/重复输出）；出字前失败回退非流式 */
     if (cfg._signal?.aborted || got || (cfg._budget && !cfg._budget.left) || (err.status && err.status!==400)) throw err;
     return tryAttempt(false);
@@ -4275,8 +4287,8 @@ function _callLLMInner(cfg,messages,maxTokens,onDelta){
       return callLLMOnce(cfg,messages,maxTokens,onDelta).then(function(txt){
         if(/\[\[FINISH_LENGTH\]\]/.test(txt||"")){
           var clean=String(txt).replace("[[FINISH_LENGTH]]","");
-          if((!cfg._budget || cfg._budget.left) && attemptNo<2 && (maxTokens||600)<4000)
-            return _sleep(800).then(function(){maxTokens=Math.min(4000,(maxTokens||600)*2);return go();});
+          if(attemptNo<2 && (maxTokens||600)<16000)
+            return _sleep(800).then(function(){maxTokens=Math.min(16000,(maxTokens||600)*2);cfg._recovered=false;if(cfg._budget)cfg._budget.left++;return go();});
           return clean;
         }
         if(!String(txt||"").trim() && attemptNo<2) return _sleep(1000).then(go);
