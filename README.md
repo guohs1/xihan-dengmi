@@ -1,4 +1,4 @@
-# 溪寒灯谜 v4.0.0
+# 溪寒灯谜 v4.0.1
 
 [打开网站](https://dengmi.xihan.codes/) · [升级前的 v2.14.0](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-v4-0739691)
 
@@ -29,6 +29,7 @@
 用 Node 18+ 和 Python 3.9+ 在项目根目录执行，均不需要模型密钥。
 
 ```sh
+node build_app.mjs --check
 node eval_coach.mjs
 node eval_v4.mjs
 node eval_learning.mjs
@@ -45,7 +46,7 @@ python -X utf8 eval_build.py
 
 ## 维护、数据和回退
 
-`app.js` 协调页面，`core/` 内的 solver、prompt、retriever、validator、model 负责请求与核验，hanzi、adaptive、learner 负责字形运算与学习，storage、panels 负责持久化和展示。更改静态资源时同步更新 index.html 和 sw.js 中的缓存版本。
+`app.js` 协调页面，`core/` 内的 solver、prompt、retriever、validator、model 负责请求与核验，hanzi、adaptive、learner 负责字形运算与学习，storage、panels 负责持久化和展示。浏览器加载单一发布文件 `dengmi.js`，避免模块分次加载失败。修改 coach.js、core/ 或 app.js 后运行 `node build_app.mjs` 并一同提交生成文件。更改静态资源时同步更新 index.html 和 sw.js 中的缓存版本。
 
 保留原站本机存储键。个人题库、规律、解题记录和学习开关可从「经验库」导出。模型配置、收藏及思考复盘不在该备份中，按各页面功能分别留存。导入的历史记录只用于复盘，反思规律需再审核，自动迁移需重新标注。不要提交密钥、带配置的链接或私人备份。GitHub 备份只含仓库文件。
 
