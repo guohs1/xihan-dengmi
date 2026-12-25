@@ -61,5 +61,33 @@ function report(log) {
   return out;
 }
 
-return {derive,report};
+// Only predefined checks, derived from the latest independent human labels.
+const precautions={
+  invalid:"逐步验算减笔，原字减去部件后必须真的得到所写余字。",
+  extra:"禁止无指令添笔，核对新增部件的来源。",
+  unused:"每个余件说明去向，不能凭空弃件。",
+  inventory:"分别列出剩余和重组所需部件，核对重复次数。",
+  layout:"检查每个原字和谜底的上下、左右或包围位置。"
+};
+function safeguards(st,p){
+  if(!st.enabled)return [];
+  const seen=new Set(), groups=new Map();
+  for(const row of st.log.slice(0,300)){
+    if(!row||row.source!=="ai"||row.feedbackVersion!==4||!["right","wrong"].includes(row.verdict))continue;
+    const face=norm(row.face);
+    if(!face||face===norm(p?.face)||seen.has(face))continue;
+    seen.add(face);
+    if(row.revised||row.conflict||row.known||row.verdict!=="wrong"||!norm(row.corrected)||
+       norm(row.corrected)===norm(row.answer)||!Array.isArray(row.errorTypes))continue;
+    for(const type of new Set(row.errorTypes)){
+      if(!Object.hasOwn(precautions,type))continue;
+      if(!groups.has(type))groups.set(type,new Set());
+      groups.get(type).add(norm(row.corrected));
+    }
+  }
+  return [...groups].filter(([,answers])=>answers.size>=2).map(([type,answers])=>({
+    type,count:answers.size,text:precautions[type]
+  })).sort((a,b)=>b.count-a.count);
+}
+return {derive,report,safeguards};
 };

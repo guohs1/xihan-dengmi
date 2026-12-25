@@ -17,8 +17,16 @@ function finalText(choice) {
     .map(llmText).find(s=>s.trim()) || "";
 }
 function callLLMOnce(cfg, messages, maxTokens, onDelta) {
+  let usage=null;
+  function recordUsage(u){
+    if(!u)return;
+    const num=n=>Number.isSafeInteger(n)&&n>=0?n:null;
+    const input=num(u.prompt_tokens??u.input_tokens),output=num(u.completion_tokens??u.output_tokens);
+    const total=num(u.total_tokens)??(input!=null&&output!=null?input+output:null);
+    if(total!=null)usage={input,output,total};
+  }
   function finish(content, reasoning, reason, mode) {
-    thinkNote(cfg._thinkCtx,cfg,messages,content,reasoning,Date.now()-attemptStart,mode);
+    thinkNote(cfg._thinkCtx,cfg,messages,content,reasoning,Date.now()-attemptStart,mode,usage,reason);
     if (reason==="content_filter" || reason==="refusal") {
       throw Object.assign(new Error("服务商已过滤本次输出"),{code:"FILTERED"});
     }
@@ -39,12 +47,12 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   async function attempt(stream, withReasoning, tokens, recovery) {
     if (cfg._signal?.aborted) throw new Error("已取消");
     if (cfg._budget) {
-      if (recovery==="token-fallback" && !cfg._budget.tokenFallback) cfg._budget.tokenFallback=true;
-      else if (cfg._budget.left>0) cfg._budget.left--;
-      else if (recovery && cfg._budget.recovery) cfg._budget.recovery=false;
+      if (cfg._budget.left>0) cfg._budget.left--;
+      else if (recovery===true && cfg._budget.recovery) cfg._budget.recovery=false;
       else throw new Error("已达本轮请求上限。");
     }
     if(cfg._thinkCtx) cfg._thinkCtx.requestCount++;
+    usage=null;
     attemptStart = Date.now();
     var url, payload;
     if (cfg.mode === "proxy") {
@@ -90,6 +98,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
           if (_ra) _e.retryAfter = parseFloat(_ra) || 0;
           throw _e;
         }
+        recordUsage(j.usage);
         var choice=j.choices?.[0];
         var content=finalText(choice), reasoning=llmReasoning(choice?.message || choice?.delta);
         if (onDelta && content) onDelta(content,"");
@@ -114,6 +123,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
       var j;
       try { j=JSON.parse(data); } catch (_) { return; }
       if (j.error) throw new Error(String(j.error.message || j.error)+"（流式中途报错）");
+      recordUsage(j.usage);
       var ch=j.choices?.[0];
       if (!ch) return;
       if (ch.finish_reason && finishReason!=="refusal") finishReason=ch.finish_reason;
@@ -147,12 +157,12 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   }
   function tryAttempt(stream) {
     return attempt(stream, useReasoning).catch(function (err) {
-      /* 渠道不支持该输出上限：回退 32768 重试一次并提示，不占作答预算。 */
-      if ((maxTokens || 600) > 32768 && !got && [400,422].includes(err.status) &&
+      /* 渠道不支持该输出上限：回退 32768 在预算内重试一次并提示。 */
+      if ((!cfg._budget || cfg._budget.left) && (maxTokens || 600) > 32768 && !got && [400,422].includes(err.status) &&
           /max_tokens|max(?:imum)?[^.]{0,40}(?:output|tokens?)|output[^.]{0,40}(?:limit|exceed|maximum)|too large|exceed/i.test(String((err && err.message) || err))) {
         if (onDelta) onDelta("（渠道拒绝 " + (maxTokens || 600) + " 输出上限，已回退 32768 重试…）", "");
         got = false;
-        return attempt(stream, useReasoning, 32768, "token-fallback");
+        return attempt(stream, useReasoning, 32768);
       }
       /* 上游不认识 reasoning 参数：去掉后重试一次 */
       if (err.status===400 && (!cfg._budget || cfg._budget.left) && useReasoning && !got && /reasoning|enable_thinking|unknown.*(parameter|field)|unrecognized|unsupported|invalid/i.test(String((err && err.message) || err))) {
@@ -173,7 +183,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
       if (cfg._budget?.recovered) throw err;
       if (cfg._budget) cfg._budget.recovered=true;
       var tokens=maxTokens || 600;
-      if (err.code==="OUTPUT_LIMIT") tokens=Math.min(32768,Math.max(32768,tokens*2));
+      if (err.code==="OUTPUT_LIMIT") tokens=32768;
       // A second identical stream does not repair a gateway that drops all deltas.
       return attempt(false,false,tokens,true);
     }

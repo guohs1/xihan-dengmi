@@ -27,11 +27,16 @@ function controls() {
     '<div class="btnrow"><button class="btn" id="aiSolveBtn">开始作答</button></div><div id="aiSolveOut"></div>';
 }
 function tracePanel(trace,warning) {
+  const attempts=trace.attempts.map((a,i)=>{
+    const label=(i+1)+" · "+a.stage+(trace.chosen===i+1?"（采用）":"");
+    const lines=[...new Set([a.reason,...(a.issues||[]),...(a.facts||[])].filter(Boolean))];
+    return '<p><b>'+esc(label)+'</b>　'+esc(a.error||a.answer||"未解")+' · '+a.chars+' 字符</p>'+
+      lines.map(t=>'<p class="meta">'+esc(t)+'</p>').join("");
+  }).join("");
+  const meter=trace.tokens!=null?' · '+trace.tokens+' Token':' · 用量未完整返回';
   return (warning?'<div class="notice">'+esc(warning)+'</div>':'')+
-    '<details><summary>请求 '+trace.requests+' / '+trace.limit+' 次 · 查看实际辅助材料</summary>'+
-    trace.attempts.map(a=>'<p>'+esc(a.stage)+' · 输入 '+a.chars+' 字符 · '+
-      esc(a.error||a.answer||"未解")+'</p>').join("")+
-    (trace.materials.length?trace.materials.map(b=>'<p><b>'+esc(b.label)+'</b>　'+esc(b.text)+'</p>').join(""):
+    '<details><summary>请求 '+trace.requests+' / '+trace.limit+' 次'+meter+' · 查看各轮取舍和辅助材料</summary>'+
+    attempts+(trace.materials.length?trace.materials.map(b=>'<p><b>'+esc(b.label)+'</b>　'+esc(b.text)+'</p>').join(""):
       '<p>未注入辅助材料。</p>')+'</details>';
 }
 function progress(st,map) {
@@ -40,6 +45,7 @@ function progress(st,map) {
   return '<h2>独立作答与迁移</h2><p class="meta">近 300 条记录中，排除已知题、追问改答、冲突与未判定项。每个谜面只计首次有效判定。仅比较谜底。</p>'+
     '<p>'+(s.n?'已标注 '+s.n+' 题，独立首轮命中 '+s.first+'，最终命中 '+s.final+'。改对 '+s.won+'，改错 '+s.lost+'。':'暂无可比较的新题。')+'</p>'+
     '<p class="meta">位置明确的字谜可从人工正解学习偏旁变形。两个异底、异搭配吻合后才试用，遇反例暂停。关掉学习后停用。</p>'+
+    Adaptive.safeguards(st).map(g=>'<p>纠错提醒（'+g.count+' 个不同正解）'+esc(g.text)+'</p>').join("")+
     (!st.enabled?'<p>学习已关闭。</p>':!map?'<p>字形库未加载。</p>':
     rules.length?'<ul>'+rules.map(r=>'<li>'+esc(r.op+' '+(r.side?'第二':'第一')+'部件　'+r.from+' → '+r.to)+
       '　'+r.count+' 个异底 · '+(r.conflict?'冲突停用':r.active?'可迁移':'待验证')+'</li>').join("")+'</ul>':
