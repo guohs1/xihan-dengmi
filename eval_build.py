@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import build_bigdata as build
+import build_learning as learning
+import json
 
 
 class RebuildTest(unittest.TestCase):
@@ -32,6 +34,26 @@ class RebuildTest(unittest.TestCase):
             self.assertEqual((self.data / name).read_text(), "baseline")
         self.assertFalse((self.data / "riddles-90.json").exists())
         self.assertEqual((self.data / "meta.json").read_text(), "{}")
+
+    def test_review_generation(self):
+        source = self.data / "sample.json"
+        output = self.data / "learning.json"
+        source.write_text(json.dumps([
+            dict(face="甲", answer="一", explain="A", state="pending", enabled=True),
+            dict(face="乙", answer="二", explain="B", state="approved"),
+            dict(face="丙", answer="三", explain="C", state="approved", enabled=False),
+            dict(face="丁", answer="四", state="approved"),
+            dict(face="戊", answer="五", explain="D")
+        ]), encoding="utf-8")
+        with patch.multiple(learning, SRC=source, OUT=output):
+            rows = learning.main()["items"]
+            self.assertEqual([r["enabled"] for r in rows], [False, True, False, False, False])
+            self.assertEqual(rows[0]["state"], "pending")
+            saved = output.read_bytes()
+            with patch.object(Path, "replace", side_effect=OSError("interrupted")):
+                with self.assertRaises(OSError):
+                    learning.main()
+            self.assertEqual(output.read_bytes(), saved)
 
     def test_rollback(self):
         rename = Path.rename

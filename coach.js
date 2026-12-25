@@ -125,8 +125,8 @@ const POLY = {行:"xíng/háng",长:"cháng/zhǎng",乐:"lè/yuè",重:"zhòng/c
   应:"yīng/yìng",难:"nán/nàn",弹:"tán/dàn",看:"kàn/kān",量:"liáng/liàng",兴:"xīng/xìng",
   折:"zhé/shé",划:"huá/huà",圈:"quān/juàn",扇:"shàn/shān",模:"mó/mú",宿:"sù/xiǔ",
   脉:"mài/mò",佛:"fó/fú",仔:"zǐ/zǎi",载:"zài/zǎi",转:"zhuǎn/zhuàn",坊:"fāng/fáng",
-  壳:"ké/qiào",仇:"chóu/qiú",劲:"jìn/jìng",泊2:"",朝:"cháo/zhāo",薄2:""};
-delete POLY["泊2"]; delete POLY["薄2"];
+  壳:"ké/qiào",仇:"chóu/qiú",劲:"jìn/jìng",朝:"cháo/zhāo"};
+
 function split(c,map) {
   if (shapes[c]) return shapes[c];
   const ids = map && map[c] && map[c][2];

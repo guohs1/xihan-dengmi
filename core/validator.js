@@ -1,11 +1,11 @@
 "use strict";
 /* 溪寒灯谜 · validator */
 window.DengmiCore = window.DengmiCore || {};
-window.DengmiCore.validator = function ({Coach,norm,getMap,normalizeSolve,normReassembly,normalizeReflect}) {
+window.DengmiCore.validator = function ({Coach,norm,getMap,getEngine,normalizeSolve,normReassembly,normalizeReflect}) {
 function strokeNeedOf(cat) {
-  var m = String(cat || "").match(/(\d+)\s*笔/);
+  var m = String(cat || "").match(/(\d+)\s*[笔画]/);
   if (m) return +m[1];
-  m = String(cat || "").match(/([一二三四五六七八九十]+)\s*笔/);
+  m = String(cat || "").match(/([一二三四五六七八九十]+)\s*[笔画]/);
   if (!m) return 0;
   var num = { "一":1,"二":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9 };
   var t = m[1];
@@ -61,7 +61,14 @@ function validateAnalysis(face, cat, r) {
   return errs;
 }
 function solveIssues(r,p) {
-  return validateRiddle({face:p.face,answer:r.answer,category:p.cat}).concat(validateAnalysis(p.face,p.cat,r));
+  const issues=validateRiddle({face:p.face,answer:r.answer,category:p.cat}).concat(validateAnalysis(p.face,p.cat,r));
+  const engine=getEngine(), map=getMap();
+  if(r.answer && map && engine.parse(p)) {
+    const checks=engine.solve(p,map,{});
+    if(checks.length && !checks.some(c=>c.answer===norm(r.answer)))
+      issues.push("候选与谜面明确的字形操作冲突，须另证别解");
+  }
+  return issues;
 }
 function parseFinal(text, opts) {
   var obj=Coach.parse(text);

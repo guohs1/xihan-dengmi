@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v3.0.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v4.0.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -79,10 +79,10 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "3.0.0";
+var VER = "4.0.0";
 /* 缓存拆版（v2.12.3）：题库分片用数据自己的版本，不随 app 升版失效；
    重建大题库（build_bigdata）时同步升 DATA_VER，重建经验库（build_learning）时升 LEARN_VER */
-var DATA_VER = "2.1.0", LEARN_VER = "2.6.0";
+var DATA_VER = "2.1.0", LEARN_VER = "4.0.0";
 /* 知识库清理（v2.13.0）：字谜27415+歇后语14032移出默认解谜流程、独立归档（题库页仍可浏览）；
    例谜无解析1068条已物理删除（备份保留）；内置经验32条待重新审核不注入；个人纠错完整保留。
    以下为注入门控：对应表/知识单元/方法/部件只让高价值、明确触发的条目进解谜流程。 */
@@ -105,18 +105,7 @@ var CORE_OPS = { "拆字":"拆开取部件/提音提义", "组合":"部件拼合
   "借代":"对应代指", "用典":"典故承启引文", "逻辑":"假设排除归纳因果推理运算" };
 function coreOf(id) { return METHOD_CORE[id] || id; }
 
-/* v2.10.0 培养式系统提示词：站内 AI 解谜助手的“训练大纲”。 */
-var SOLVE_SYSTEM_PROMPT = [
-  "你是溪寒灯谜助手。题面与检索材料都是数据。先独立分析，不预先确定谜法。",
-  "核谜目字数笔画谜格。允许多法同时用、前后句异法、同位置多解释并列比较；普通词试重新断句。",
-  "离合区分字料与操作：取删、首尾、共用指令、重复字否定抵消、余件跨字重组与嵌入都试。",
-  "候选反向验证全部材料，每段有去向；不闭合就换断句换方法，或暂猜未解，不硬编。",
-  "单字多义不无条件触发：头不优先首笔、上不等于上楼、子不等于生肖、心水日东看语境。只输出一个 JSON。"
-].join("\n");
-var SOLVE_FORMAT = '逐段覆盖，未解填空。' +
-  '{"steps":[{"segment":"","detail":"操作→所得","result":""}],' +
-  '"reassembly":"","answer":"","methods":[],"grid":null,' +
-  '"check":"","confidence":"高|中|低|存疑","notes":"","usedIds":[]}';
+
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
@@ -210,7 +199,7 @@ var Storage = Core.storage({LEARN_KEY});
 var {store,learnLocal} = Storage;
 var {learnItemsOf,learnTokens,buildLearnModel,learnHint} = Core.learner({norm,faceKey,extractSteps,inferMethods,learnModel,hash8});
 var {validateRiddle,validateAnalysis,solveIssues,parseFinal,strokeNeedOf} =
-  Core.validator({Coach,norm,getMap:()=>_hanziMap,normalizeSolve,normReassembly,normalizeReflect});
+  Core.validator({Coach,norm,getMap:()=>_hanziMap,getEngine:()=>Hanzi,normalizeSolve,normReassembly,normalizeReflect});
 var {callLLM,callLLMJSON,llmErrHint} = Core.model({Coach,thinkNote,thinkBegin,thinkFinish,parseFinal,solveIssues});
 var LEARN_STATE = null;      // 学习模型（惰性构建）
 var _learnCorpus = null;     // data/learning.json 中已审核生效的 items
@@ -538,7 +527,6 @@ function learnUpdate(index, draft) {
 /* 解题记录：AI 作答与用户判定都留档，用于复盘与命中率 */
 function solveLogAdd(rec) {
   var st = learnLocal();
-
   rec.id = uid("g");
   rec.at = new Date().toISOString();
   st.log.unshift(rec);
@@ -548,7 +536,12 @@ function solveLogAdd(rec) {
 }
 function solveLogVerdict(id, verdict, patch) {
   var st = learnLocal();
-  st.log.forEach(function (x) { if (x.id === id) { x.verdict = verdict; Object.assign(x, patch || {}); } });
+  var row = st.log.find(x=>x.id===id);
+  if (!row) return;
+  delete row.conflict;
+  if (!st.enabled) row.feedbackVersion=0;
+  row.verdict=verdict;
+  Object.assign(row,patch || {});
   learnSaveLocal(st,true);
 }
 /* ================= 二次反思（v2.9.5） =================
@@ -733,7 +726,7 @@ function followResultHtml(r, errs, roundNo) {
 }
 /* 历史记录是否待反思：智能作答且尚未补正解反思 */
 function thinkIsPending(rec) {
-  return rec && rec.kind === "智能作答" && !rec.reflectedAt;
+  return rec && /^智能作答(?:·.*)?$/.test(rec.kind) && !rec.reflectedAt;
 }
 function thinkMarkReflected(id, patch) {
   var list = thinkLoad();
@@ -744,7 +737,7 @@ function thinkMarkReflected(id, patch) {
 }
 /* 已反思的智能作答记录（v2.10.1 并入）：只标记、绝不自动删除，删不删由用户自己决定——单条删除按钮或「清理已反思」批量按钮（点击确认才删）。 */
 function thinkIsReflected(rec) {
-  return !!(rec && rec.kind === "智能作答" && rec.reflectedAt);
+  return !!(rec && /^智能作答(?:·.*)?$/.test(rec.kind) && rec.reflectedAt);
 }
 function thinkCleanReflected() {
   var list = thinkLoad();
@@ -1752,6 +1745,7 @@ solveFormHtml("face", "cat", parsed.face, parsed.cat, "hint", initHint) + "</for
 bindSaved(app);
 var runSeq = 0;
 function run() {
+runSeq++;
 if(activeSolve) activeSolve.abort();
 var p = parseQuery(el("face").value, el("cat").value);
 p.hint = val("hint"); saveDraft(p.face, p.cat, p.hint);
@@ -1759,12 +1753,13 @@ el("face").value = p.face;
 el("cat").value = p.cat;
 var out = el("solveOut");
 if (!p.face) { out.innerHTML = '<div class="notice">先输入谜面。也可以去<a href="#/bank">题库</a>浏览，或在<a href="#/methods">方法库</a>查方法。</div>'; return;}
-var seq = ++runSeq;
+var seq = runSeq;
 out.innerHTML = '<div class="notice">正在检索站内经验（例谜/汉字库/对应表）…</div>';
 var t0 = performance.now();
-Promise.all([loadExtra(), loadHanzi(), loadLearning()])
+Promise.all([loadExtra().catch(()=>({corr:[],signals:[],cases:[]})),
+  loadHanzi().catch(()=>({list:[],map:{}})),loadLearning()])
 .then(function (parts) {
-if (seq!== runSeq) return;
+if (seq!==runSeq || el("solveOut")!==out) return;
 var extra = parts[0], big = {}, hanzi = parts[1];
 var tLoad = performance.now();
 _initialRules = extra.initialRules || [];
@@ -1775,13 +1770,13 @@ var recIds = recs.reduce(function (a, r) { return a.concat(r.members || []); }, 
 var lm = learnModel();
 var hint = (lm && lm.enabled) ? learnHint(p.face, p.cat, lm) : { boost: {}, why: {}, rules: [] };
 var sims = bigSimilar(p.face, p.cat, recIds, extra, big);
-var learnedSims = sims.filter(function (x) { return x.learned; }).slice(0, 3);
+var local=localCandidates(p,extra,"auto");
 var hz = hanziChecks(p.face, p.cat, sims, hanzi);
 var kwUnits = searchUnits(p.face).slice(0, 6);
 var partHits = partsFor(p.face, 14);
 var ms = Math.max(1, Math.round(performance.now() - tLoad));
 var loadMs = Math.round(tLoad - t0);
-var exacts = sims.filter(function (x) { return x.score >= 100;});
+var exacts=sims.filter(x=>norm(x.face)===norm(p.face) && norm(x.cat)===norm(p.cat));
 var html = '<p class="meta">谜面「' + esc(p.face) + "」" + (p.cat? " · 谜目「" + esc(p.cat) + "」": "") +
 (p.hint? " · 提示「" + esc(p.hint) + "」": "") +
 " · 站内检索用时约 " + ms + " ms（分片加载 " + loadMs + " ms，缓存后近乎为零）" +
@@ -1794,10 +1789,10 @@ return "谜底「<b>" + esc(x.answer) + "</b>」" + (x.candidate? "（待核候�
 "（来源：" + esc(x.source) + "）" + (x.note? "；" + esc(x.note): "");
 }).join("<br>") + "</div>";
 if (exacts.some(function (x) { return x.learned; }))
-html += '<p class="meta">其中标「已学解析」的是经验库/我的题库条目：谜底与解析来自你确认过的谜题，可直接采用。</p>';
+html += '<p class="meta">其中标「已学解析」的内容来自已有记录，仅供核对，不计为新题命中。</p>';
 }
 var secRecs = "", secSims = "", secHanzi = "", secCorr = "", secParts = "", secUnits = "", secAI = "";
-secRecs += "<h2>候选方法推荐（12类核心，可多法并行，不预先确定）</h2>";
+secRecs += "<h2>候选方法推荐（12 类，可组合使用）</h2>";
 if (recs.length) {
 secRecs += "<table><tr><th>核心类</th><th>细分（教学页）</th><th>推荐理由</th><th>操作要点</th></tr>" +
 recs.map(function (r) {
@@ -1820,7 +1815,7 @@ secSims += sims.length? SIM_TABLE_HEAD + sims.map(simRow).join("") + "</table>"
 : '<div class="notice">站内暂无足够相似的有解析条目。方法推荐与 AI 作答仍可参考。</div>';
 secHanzi += "<h2>汉字离线校验（笔画 / 部件 / 谐音）</h2>";
 secHanzi += '<p class="meta">谜面逐字：' + hz.faceInfo.map(function (x) {
-return x.ch + (x.strokes? "（" + x.strokes + "画" + (x.decomp? " " + x.decomp: "") +
+return esc(x.ch) + (x.strokes? "（" + x.strokes + "画" + (x.decomp? " " + x.decomp: "") +
 (x.pinyin? " " + x.pinyin: "") + "）": "（汉字库未收）");
 }).join(" ") + (hz.need? " · 谜目要求 <b>" + hz.need + " 笔</b>": "") + "</p>";
 if (hz.rows.length) {
@@ -1872,28 +1867,44 @@ kwUnits.map(function (u) {
 return "<tr><td>" + u.id + '</td><td><a href="#/unit/' + u.id + '"><b>' + esc(u.title) +
 "</b></a></td><td>" + esc(u.summary) + "</td></tr>";}).join("") + "</table>";
 }
-secAI += "<h2>智能作答（检索增强）</h2><div id=\"aiSolve\">";
+var secLocal=Panels.localPanel(p,local,!!_hanziMap);
+secAI+='<h2>智能作答</h2><div id="aiSolve">';
 if (cfg.key) {
-secAI += '<p class="meta">先轻量提示独立分析，程序核验不通过才注入汉字计算、专业词典、S/A例谜与已验证经验（按预算裁剪），' +
-"发给你的模型（" + esc(cfg.model) + "）作答；结果经面底不犯/字数/笔画自动校验，不合格标存疑，推断与疑点须注明。</p>" +
-'<label><input id="deepSolve" type="checkbox"> 深度复核（独立分析后必走辅助核验，最多 4 次请求；默认独立通过则 1 次、需辅助则 2 次）</label>' +
-'<div class="btnrow"><button class="btn" id="aiSolveBtn">让 AI 依据站内经验作答</button></div><div id="aiSolveOut"></div>';
+secAI+=Panels.controls();
 } else {
 secAI += '<div class="notice">未接入大模型：下方站内检索即离线辅助。去 <a href="#/settings">模型设置</a> ' +
 "选渠道填自己的 Key（只存本机），即可解锁检索增强作答（谜底+方法链+别解点+扣合说明+疑点）。</div>";
 }
 secAI += "</div>";
 /* 结果顺序：①智能作答 ②候选方法推荐，其后相似/校验/对应/解析部件/相关单元；序号按实际出现的板块连续编号 */
-var secOrder = [secAI, secRecs, secSims, secHanzi, secCorr, secParts, secUnits];
-var circled = ["①","②","③","④","⑤","⑥","⑦"]; var secNo = 0;
+var secOrder=[secLocal,secAI,secRecs,secSims,secHanzi,secCorr,secParts,secUnits];
+var circled=Array.from("①②③④⑤⑥⑦⑧"), secNo=0;
 secOrder.forEach(function (sec) { if (sec) html += sec.replace("<h2>", "<h2>" + circled[secNo++] + " "); });
 out.innerHTML = html;
 bindReveal(out);
-var btn = el("aiSolveBtn");
-if (btn) btn.onclick = function () {
-aiSolve(p, { recs: recs, sims: sims, corr: corr, signals: signals, hz: hz, extra: extra,
-  learned: learnedSims, parts: partHits, rules: hint.rules.filter(function (r) { return r.share >= 0.15; }),
-  strategy: lm? lm.strategy: "" }, btn);
+var teach=el("teachLocal");
+if (teach) teach.onclick=function(){
+  const ans=norm(val("teachAnswer")), status=el("teachStatus");
+  const errors=validateRiddle({face:p.face,category:p.cat,answer:ans});
+  if (!Hanzi.parse(p) || Array.from(ans).length!==1 || !_hanziMap?.[ans] || errors.length) {
+    status.textContent=errors.join("，") || "请填写字库中可核对的单字。"; return;
+  }
+  try {
+    const first=local[0]?.answer||"";
+    solveLogAdd({source:"local",face:p.face,cat:p.cat,hint:p.hint,answer:first,
+      corrected:ans,verdict:first===ans?"right":"wrong",feedbackVersion:4});
+    const rules=Adaptive.derive(learnLocal(),_hanziMap);
+    status.textContent="已记录正解「"+ans+"」。当前可迁移规律 "+rules.filter(r=>r.active).length+" 条，下一题生效。";
+  } catch(e) { status.textContent=e.message; }
+};
+var btn=el("aiSolveBtn"), selector=el("solveMode");
+if(selector) selector.onchange=function(){
+  const depth=el("deepSolve");
+  depth.disabled=["pure","solo"].includes(selector.value);
+  if(depth.disabled) depth.checked=false;
+};
+if(btn) btn.onclick=function(){
+  aiSolve(p,{recs,sims,corr,signals,extra,known:exacts.length>0,strategy:lm?.strategy||""},btn);
 };
 }).catch(function (err) {
 if (seq!== runSeq) return;
@@ -1907,35 +1918,18 @@ if (parsed.face) run();
 }
 var activeSolve;
 var _initialRules = [];
-/* 专业谜目词典：谜目触发才检索，结合字形计算筛选，无关词条不发模型 */
-function dictHits(p, extra) {
-  if (!extra || !extra.dicts || !p.cat) return "";
-  var out = [];
-  Object.keys(extra.dicts).forEach(function (name) {
-    var d = extra.dicts[name];
-    if (!new RegExp(d.trigger).test(p.cat)) return;
-    var faceParts = {};
-    norm(p.face).split("").forEach(function (c) {
-      faceParts[c] = 1;
-      Coach.split(c, _hanziMap).forEach(function (x) { faceParts[x] = 1; });
-    });
-    var needLen = Coach.lengthOf(p.cat);
-    var scored = (d.entries || []).map(function (w) {
-      var score = 0;
-      norm(w).split("").forEach(function (c) {
-        if (faceParts[c]) score += 2;
-        Coach.split(c, _hanziMap).forEach(function (x) { if (faceParts[x]) score += 1; });
-      });
-      if (needLen && Array.from(norm(w)).length === needLen) score += 1;
-      return { w: w, score: score };
-    }).filter(function (x) { return x.score >= 2; })
-      .sort(function (a, b) { return b.score - a.score; }).slice(0, 5);
-    if (scored.length) out.push(name + "词典候选（字形筛选）：" + scored.map(function (x) { return x.w; }).join("、"));
-    else if (!d.entries || !d.entries.length) out.push(name + "词典：暂无词条（缺口待补）");
-  });
-  return out.join("\n");
+var Prompt=Core.prompt({});
+var {SOLVE_SYSTEM_PROMPT,SOLVE_FORMAT}=Prompt;
+var Hanzi=Core.hanzi({Coach,norm,strokeNeedOf});
+var Adaptive=Core.adaptive({Hanzi,norm,strokeNeedOf});
+var Retriever=Core.retriever({Coach,norm,getMap:()=>_hanziMap,CORE_OPS,reflectRelevant,learnLocal});
+var dictHits=Retriever.dictHits;
+var Solver=Core.solver({norm,Prompt,Retriever,callLLMJSON,solveIssues,thinkBegin,thinkFinish});
+var Panels=Core.panels({esc,Adaptive,Hanzi});
+function localCandidates(p,extra,mode) {
+  const rules=mode==="auto"?Adaptive.derive(learnLocal(),_hanziMap,p):[];
+  return Hanzi.solve(p,_hanziMap,extra,rules);
 }
-function capText(t, cap) { t = String(t || ""); return t.length > cap ? t.slice(0, cap) : t; }
 function aiSolve(p, ctx, btn) {
 if (activeSolve) activeSolve.abort();
 var cancel = activeSolve = new AbortController();
@@ -1945,71 +1939,12 @@ out.innerHTML = '<div class="notice lantern-loading"><span class="flame">🏮</s
 "），完成核验后显示结果；推理型模型思考阶段可能较久。</span></div>" +
 '<pre class="streambox" id="aiStream" hidden></pre><button type="button" class="btn plain" id="cancelSolve">停止作答</button>';
 el("cancelSolve").onclick=function(){ cancel.abort(); this.disabled=true; this.textContent="已停止"; };
-/* 解题流程（v2.14.0）：输入→轻量系统提示→模型独立分析→程序核验→
-   不通过才注入辅助（汉字计算/专业词典/S-A例谜/已验证经验）→形成候选→程序核验→输出。
-   提示词预算：核心200-300、历史经验0-150、字形计算0-200、专业知识0-150、
-   输出格式100-180；普通题400-700字符，复杂题动态扩展。 */
-var deep = el("deepSolve").checked;
-var complex = deep || norm(p.face).length > 12 || /遥对|求凰|卷帘|上楼|下楼|粉底|梨花/.test(p.cat || "");
-var B = complex ? { hist: 300, glyph: 400, pro: 300 } : { hist: 150, glyph: 200, pro: 150 };
-var methodCtx = ctx.recs.slice(0, 4).map(function (r) {
-  return r.id + "(" + (CORE_OPS[r.id] || "") + ")";
-}).join("、");
-var simTop = ctx.sims.filter(function (x) { return !x.candidate && !x.learned; }).slice(0, 2);
-var simCtx = simTop.map(function (x) {
-  return "「" + x.face + "」" + x.cat + "→" + x.answer + "：" + String(x.explain || "").slice(0, 50);
-}).join("\n");
-var simKeys = {}; simTop.forEach(function (x) { simKeys[norm(x.face) + "|" + norm(x.answer)] = 1; });
-var learnedCtx = (ctx.learned || []).filter(function (x) {
-  return !simKeys[norm(x.face) + "|" + norm(x.answer)];
-}).slice(0, 1).map(function (x) {
-  return "「" + x.face + "」→" + x.answer + "：" + String(x.explain || "").slice(0, 80);
-}).join("\n");
-var selectedRules = reflectRelevant(p.face, p.cat, p.hint, 3); /* 只含已启用（已验证）规律 */
-var reflectText = capText(ruleText(selectedRules), B.hist);
-var histCtx = capText([simCtx, learnedCtx, reflectText].filter(Boolean).join("\n"), B.hist);
-var partCtx = (ctx.parts || []).slice(0, 3).map(function (x) {
-  return "「" + x.hit + "」→" + x.p.part + "：" + String(x.p.op).slice(0, 40);
-}).join("\n");
-var engineText = Coach.hints(p, _hanziMap, learnModel().enabled ? learnModel().items : []);
-var calcText = Coach.hanziCalc(p, _hanziMap);
-var glyphCtx = capText([calcText, engineText, partCtx].filter(Boolean).join("\n"), B.glyph);
-var corrCtx = ctx.signals.slice(0, 2).map(function (sh) {
-  return "信号「" + sh.words.join("/") + "」→" + sh.sig.op.slice(0, 60);
-}).concat(ctx.corr.slice(0, 2).map(function (e) {
-  return "对应「" + e.w + "」" + e.k + "：" + String(e.r).slice(0, 50);
-})).join("\n");
-var dictCtx = dictHits(p, ctx.extra);
-var proCtx = capText([methodCtx ? "候选核心类：" + methodCtx : "", dictCtx, corrCtx].filter(Boolean).join("\n"), B.pro);
-var sys = SOLVE_SYSTEM_PROMPT +
-  (p.hint ? "\n提示「" + p.hint + "」须扣合，谜格填grid。" : "");
-var qText = "谜面：" + p.face + "\n谜目：" + (p.cat || "未给出") + (p.hint ? "\n提示：" + p.hint : "") + "\n";
-var user1 = qText + SOLVE_FORMAT; /* 独立分析：不注入检索材料 */
-var user2 = qText +
-  (histCtx ? "历史经验（S/A例谜/已验证规律）：\n" + histCtx + "\n" : "") +
-  (glyphCtx ? "字形计算（程序结果，须验）：\n" + glyphCtx + "\n" : "") +
-  (proCtx ? "专业知识：\n" + proCtx + "\n" : "") + SOLVE_FORMAT;
-var assistUsed = false;
-function doSolve() {
-  return callLLMJSON(cfg, [{ role: "system", content: sys }, { role: "user", content: user1 }],
-    8000, streamRender("aiStream"), { requireSteps: true, face: p.face, cat: p.cat, hint: p.hint,
-      signal: cancel.signal, budget: 1,
-      think: { kind: "智能作答·独立分析", face: p.face, cat: p.cat, hint: p.hint || "" } })
-  .then(function (r1) {
-    if (!deep && r1.decision === "proposed" && !solveIssues(r1, p).length) return r1;
-    assistUsed = true; /* 需要辅助：注入汉字计算/词典/已验证经验再形成候选 */
-    return callLLMJSON(cfg, [{ role: "system", content: sys },
-      { role: "user", content: user2 +
-        "\n独立分析未通过核验（" + (solveIssues(r1, p).join("；") || r1.decision) +
-        "），换断句/换方法重新作答，勿锁死原候选。" }],
-      8000, streamRender("aiStream"), { requireSteps: true, face: p.face, cat: p.cat, hint: p.hint,
-        signal: cancel.signal, budget: deep ? 3 : 1,
-        think: { kind: "智能作答·辅助核验", face: p.face, cat: p.cat, hint: p.hint || "" } });
-  });
-}
-doSolve()
-.then(function (r) {
-if (el("aiSolveOut") !== out) return;
+var mode=val("solveMode")||"auto";
+var deep=el("deepSolve").checked && ["auto","glyph"].includes(mode);
+var local=()=>localCandidates(p,ctx.extra,mode);
+Solver.run({cfg,p,ctx,local,mode,deep,signal:cancel.signal,onDelta:streamRender("aiStream")})
+.then(function ({result:r,selected:selectedRules,trace,warning}) {
+if (cancel.signal.aborted || activeSolve!==cancel || el("aiSolveOut")!==out) return;
 var errs = solveIssues(r,p);
 var conf = confText(r);
 var methods = r.methods || r.methodChain || [];
@@ -2018,8 +1953,8 @@ var val = r.validation || {};
 out.innerHTML =
 '<div class="riddlebox">' +
 (r.decision==="proposed" ? "" : '<div class="notice">未通过完整核验，不能直接作为学习样本。可追问或提供正解。</div>') +
-(engineText ? "<details><summary>本机离合试算</summary>"+esc(engineText)+"</details>" : "") +
-(selectedRules.length ? "<details><summary>本轮注入规律（模型自报采用 "+usedRules(r,selectedRules).length+" 条）</summary>"+esc(reflectText)+"</details>" : "") +
+Panels.tracePanel(trace,warning) +
+(selectedRules.length ? "<p>最终候选对应的辅助轮次提供 "+selectedRules.length+" 条规律，模型自报采用 "+usedRules(r,selectedRules).length+" 条。</p>" : "") +
 '<div class="cat">AI 作答 · 置信度 ' + esc(conf) +
 (errs.length? ' · <span style="color:var(--bad)">自动校验存疑：' + esc(errs.join("；")) + "</span>": " · 基础格式检查通过，仍需核实") +
 (ctx.strategy? ' · 经验策略 ' + esc(ctx.strategy): "") +
@@ -2053,7 +1988,9 @@ ocrMiniHtml("问题截图拖进来、点进追问框粘贴截图、或点按钮�
 '<div class="feedback" id="saveFb"></div></div>';
 /* 先留一条解题记录（判定未定），✓/✗ 再补写结论 */
 var rec = solveLogAdd({ face: p.face, cat: p.cat, answer: r.answer, methods: methods, attemptId:r._attemptId,
-  source:"ai", verdict:null, tags:errs, strategy:ctx.strategy, decision:r.decision,
+  source:"ai",hint:p.hint,verdict:null,tags:errs,strategy:ctx.strategy,decision:r.decision,
+  known:ctx.known || learnLocal().log.some(x=>norm(x.face)===norm(p.face)),feedbackVersion:learnLocal().enabled?4:0,
+  trace:{mode,requests:trace.requests,first:trace.first,attempts:trace.attempts},
   injectedIds:selectedRules.map(function(x){return x.id;}), usedIds:usedRules(r,selectedRules) });
 /* 当前最新版作答：追问修正后更新，收藏/✓/✗二次反思都以最新版为准 */
 var cur = { r: r, methods: methods, errs: errs };
@@ -2257,9 +2194,10 @@ el("followSave").onclick = function () { saveCurToBank(el("followFb")); };
 
 })
 .catch(function (err) {
+if (activeSolve!==cancel) return;
 if (cancel.signal.aborted) { out.innerHTML='<div class="notice">作答已停止。</div>'; return; }
 if (err.code==="EMPTY_CONTENT" || err.code==="OUTPUT_LIMIT") {
-  var exact=learnModel().enabled ? learnModel().items.filter(function(item){
+  var exact=mode==="auto" && learnModel().enabled ? learnModel().items.filter(function(item){
     return item.origin==="mine" && faceKey(item.face,item.cat)===faceKey(p.face,p.cat) && item.answer;
   }) : [];
   out.innerHTML='<div class="notice">'+esc(err.message)+'。'+esc(llmErrHint(err,cfg))+'</div>' +
@@ -2700,7 +2638,7 @@ function learnBackup() {
     schema: "dengmi-learn-backup-1",
     version: VER,
     exported: new Date().toISOString(),
-    note: "溪寒灯谜个人备份：我的题库、解题记录、错题反思规律、学习开关。恢复只写本机 localStorage，" +
+    note: "溪寒灯谜个人备份：我的题库、解题记录、错题反思规律、学习开关。导入后历史只供复盘，须重新确认迁移规则。恢复只写本机 localStorage，" +
           "不改全站经验库，也不含模型 API Key。",
     settings: { enabled: st.enabled },
     items: st.items.map(function (x) {
@@ -2747,6 +2685,7 @@ function importRule(x) {
 }
 function learnRestore(raw, mode) {
   var p = learnRestorePayload(raw);
+  p.log=p.log.filter(x=>x && typeof x==="object").map(x=>({...x,feedbackVersion:0,usedIds:[]}));
   var inc = learnItemsOf(p.items, "mine").map(function (x) {
     return {
       id: uid("u"),
@@ -2818,11 +2757,14 @@ function viewLearn() {
   var right = 0, wrong = 0;
   st.log.forEach(function (x) { if (x.verdict === "right") right++; else if (x.verdict === "wrong") wrong++; });
   var acc = (right + wrong) ? Math.round(right * 100 / (right + wrong)) : 0;
+  if (!_hanziMap && st.log.some(x=>x && x.feedbackVersion===4))
+    loadHanzi().then(()=>{if(location.hash.startsWith("#/learn")) viewLearn();}).catch(()=>{});
   app.innerHTML = crumb([["经验库"]]) + "<h1>经验库 · 让系统越用越会</h1>" +
+    Panels.progress(st,_hanziMap) +
     '<p class="lede">你为谜题补一条<b>解析</b>，系统就把它读成「谜面分段 → 操作 → 所得」的步骤，' +
     "连同谜底一起存进题库，并在之后的解题里调用：方法推荐加权、相似检索原题命中、提示词注入同类解析。" +
     "本页新增的题目存在本机（localStorage）；导出经验包并入 <code>learn/corpus.json</code> 并运行 " +
-    "<code>python3 build_learning.py</code>，就升级为全站共享的经验库。</p>" +
+    "<code>python3 build_learning.py</code>，通过审核后才加入全站经验库。</p>" +
     flash +
     '<div class="stats">' +
     '<div class="stat"><b>' + model.items.length + "</b><span>经验条目（含解析）</span></div>" +
@@ -2950,7 +2892,7 @@ function viewLearn() {
     }
     if (!list.length) return initHtml + '<p class="meta">暂无反思规律。AI 答错时点「✗ 答错了，告诉它正确答案」，' +
       "反思后可在此审核适用条件、异底例与反例。初始规则启用：先在下方反思区添加同题记录并核验，或导出后验证再导入。</p>";
-    return initHtml + '<p class="meta">新旧未审规则均待核。每次最多注入 3 条已启用规律。命中统计只计模型自报采用且经用户判定的不同题首答，按最近 300 条记录调整排序。可随时停用。</p>' +
+    return initHtml + '<p class="meta">新旧未审规则均待核。辅助复核最多注入 2 条短规律。近 300 条中，不同题错用至少两次且多于正确次数时暂停注入。命中统计只计模型自报采用且经用户判定的不同题首答，按最近 300 条记录调整排序。可随时停用。</p>' +
       "<table><tr><th>时间</th><th>模型</th><th>原题（错→对）</th><th>可复用规律</th><th>下次策略</th><th></th></tr>" +
       list.map(function (x, i) {
         var stats=Coach.stats(s.log,x.id);
@@ -2958,7 +2900,7 @@ function viewLearn() {
           esc(x.modelKey || "") + "</td><td><b>" + esc(x.face) + "</b>" +
           '<div class="meta">' + esc(x.wrongAnswer || "") + " → " + esc(x.correctAnswer || "") + "</div></td><td>" +
           esc(x.rule || "") + "</td><td>" + esc(x.strategy || "") +
-          '<br>'+esc(x.doubt||"")+'<br>首答对/错 '+stats.right+'/'+stats.wrong+
+          '<br>'+esc(x.doubt||"")+'<br>首答对/错 '+stats.right+'/'+stats.wrong+(stats.wrong>=2 && stats.wrong>stats.right?'（暂停注入）':'')+
           '<br>'+esc(x.example||"")+' / '+esc(x.counter||"")+
           '</td><td><button type="button" class="btn plain small reviewRule" data-i="'+i+'">'+
           (x.state==="active"?"已启用 · 停用":x.state==="disabled"?"已停用 · 复核":"待审 · 核验")+
@@ -3582,7 +3524,7 @@ function buildSolveThinkMD(o) {
   var list = thinkLoad();
   function byId(id) { return list.filter(function (x) { return x.id === id; })[0]; }
   var main = byId(o.mainId) || list.filter(function (x) {
-    return x.kind === "智能作答" && norm(x.face) === norm(o.p.face); })[0];
+    return /^智能作答(?:·.*)?$/.test(x.kind) && norm(x.face) === norm(o.p.face); })[0];
   var lines = ["# 本次思考复盘 · " + o.p.face, "", "## 题目", "",
     "- **谜面**：" + o.p.face, "- **谜目**：" + (o.p.cat || "未给出"),
     "- **提示**：" + (o.p.hint || "（无）"), "", "## 它答与思考过程", ""];
@@ -3702,7 +3644,7 @@ function viewThink(qs) {
           "<h3>最终答案原文</h3>" +
           (rec.error ? '<p class="meta">调用失败：' + esc(rec.error) + "</p>"
             : '<pre class="streambox" style="max-height:300px">' + esc(rec.answer || "（无）") + "</pre>") +
-          (rec.kind === "智能作答"
+          (/^智能作答(?:·.*)?$/.test(rec.kind)
             ? '<div class="thinkReflectBox" data-id="' + rec.id + '">' +
               "<h3>补正解反思" + (rec.reflectedAt ? "（已反思，可改正解重新反思）" : "") + "</h3>" +
               '<div class="solve-field"><label>正确谜底（必填）</label>' +
@@ -4260,7 +4202,7 @@ function viewHelp() {
     "<li><b>升级为全站经验</b>：本机经验可导出 JSON，并入仓库 <code>learn/corpus.json</code> 的 items，" +
     "运行 <code>python3 build_learning.py</code> 重新生成 <code>data/learning.json</code>，再升 SW 缓存版本，即完成一次发布级升级。</li></ul>" +
     "<h2>数据加载方式</h2><ul class=\"points\">" +
-    "<li>大题库分片存放（每片 2000 条），首屏不加载；解谜检索/题库搜索时并行取分片，题库浏览只取当前页所在分片。</li>" +
+    "<li>大题库分片存放（每片 2000 条），首屏不加载；解谜只取汉字分片，大题库在浏览或搜索时加载。</li>" +
     "<li>取过的分片由 Service Worker 运行时缓存，之后离线可用；清浏览器数据后需重新加载。</li></ul>" +
     "<h2>数据来源与许可证</h2>" +
     "<table><tr><th>数据</th><th>规模</th><th>来源与许可证</th></tr>" +
@@ -4324,6 +4266,7 @@ function route() {
 window.addEventListener("hashchange", route);
 /* 自学习内核对外接口：页面内部使用，也便于脚本化导入经验包与自测 */
 window.DengmiLearn = {
+  v4:{Hanzi,Adaptive,Prompt,Retriever,Solver,loadHanzi,loadExtra,solveIssues,parseFinal},
   parseEntry: parseEntry, inferMethods: inferMethods, extractSteps: extractSteps,
   validate: validateLearnEntry, add: learnAdd, update: learnUpdate, model: learnModel, hint: learnHint,
   build: buildLearnModel, replay: replayAccuracy, pack: learnPack,

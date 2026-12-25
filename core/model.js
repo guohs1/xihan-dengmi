@@ -233,8 +233,8 @@ function llmErrHint(err, cfg) {
 // A retry is another attempt at the whole puzzle. Never splice proofs across answers.
 async function callLLMJSON(cfg, messages, maxTokens, onDelta, opts) {
   opts=opts || {};
-  var ctx=opts.think ? thinkBegin(cfg,messages,opts.think) : null;
-  if(ctx) ctx.requestCount=0;
+  var ctx=opts.session || (opts.think ? thinkBegin(cfg,messages,opts.think) : null);
+  if(ctx && !opts.session) ctx.requestCount=0;
   var quick=opts.requireSteps && opts.budget!==3;
   var budget=opts.pool || {left:quick?1:3,recovery:!!quick};
   cfg=Object.assign({},cfg,{_thinkCtx:ctx,_budget:budget,_signal:opts.signal});
@@ -257,12 +257,12 @@ async function callLLMJSON(cfg, messages, maxTokens, onDelta, opts) {
         "。换一种断句、取舍或字形布局；允许改底或未解。只输出要求的完整 JSON。"}]);
     }
     if (!best) throw Object.assign(new Error("未取得符合格式的最终 JSON，请检查模型输出或选择深度复核。"),{code:"BAD_JSON"});
-    var log=thinkFinish(ctx,best,null);
+    var log=opts.session?null:thinkFinish(ctx,best,null);
     if (log) Object.defineProperty(best,"_attemptId",{value:log.id});
     return best;
   } catch (e) {
     if (opts.signal?.aborted) throw new Error("已取消");
-    thinkFinish(ctx,null,e);
+    if(!opts.session) thinkFinish(ctx,null,e);
     throw e;
   }
 }
