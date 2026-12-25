@@ -1,0 +1,141 @@
+<!doctype html><html lang="zh-CN"><meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; worker-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>溪寒灯谜 · 代理盲测</title>
+<style>
+body{max-width:940px;margin:4vh auto;background:#fcfaf5;color:#292d2a;font:16px/1.7 system-ui;padding:20px}h1{font:700 30px serif}textarea{width:98%;height:138px;font:15px/1.5 system-ui}
+button,input,textarea{padding:7px;border:1px solid #cfbdad;border-radius:7px}button{cursor:pointer;color:white;background:#903526;padding:9px 18px;font-size:16px}button:disabled{opacity:.5}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.8 monospace}#status{color:#08695a;font-weight:bold}table{width:100%;text-align:right;border-collapse:collapse}td,th{border-bottom:1px solid #dad1bf;padding:6px}td:first-child,th:first-child{text-align:left}small{color:#655b50}#info{overflow-wrap:anywhere}input{width:55px}
+</style>
+<h1>溪寒灯谜 · 代理盲测</h1>
+<p id="info"></p><p>仅通过本站 Workers 调用当前自定义接口，按渠道计费。使用内置资料，隔离个人经验。只在本机评分，记录保存在此浏览器。</p>
+<label>每行填一题，格式为「谜面|谜目|提示|谜底」。无提示留空，最多 10 题。
+<textarea id="sheet" autocomplete="off" spellcheck="false"></textarea></label>
+<p><label>此前已用 <input id="past" value="0" type="number" min="0" max="100"></label> 次　总上限 100 次，首测至多累计 80 次，失败也计入。</p>
+<button id="start" disabled>开始代理盲测</button> <button id="pause" disabled>暂停</button>
+<p role="status" id="status">载入中</p>
+<table><thead><tr><th>模式</th><th>答对 / 已测</th><th>正确率</th><th>请求</th><th>输入</th><th>输出</th><th>总 Token</th><th>每题</th></tr></thead><tbody id="body"></tbody></table>
+<small>谜底去除标点和空格后匹配，未解计错。用量缺失显示「—」。</small>
+<pre id="rows"></pre>
+<script>
+"use strict";
+if(self!==top)throw Error("top level only");
+const $=id=>document.getElementById(id);
+const slot="dengmi_proxy_bench_v1";
+const names={pure:"纯模型",solo:"独立推理",glyph:"字形辅助",auto:"自动增强"};
+const modes=Object.keys(names);
+const report=s=>$("status").textContent=s;
+const norm=s=>String(s||"").normalize("NFKC").replace(/[\s\p{P}\p{Z}]/gu,"");
+const read=()=>JSON.parse(localStorage.getItem(slot)||"null");
+let log=read(),running=false,stop=false,worker,model;
+const save=()=>localStorage.setItem(slot,JSON.stringify(log));
+function current(){
+ const store=JSON.parse(localStorage.getItem("dengmi_llms")||"{}");
+ const c=store.list?.find(x=>x.id===store.currentId);
+ if(!c?.key||c.mode!=="proxy"||c.provider!=="custom"||!/^https:\/\//.test(c.baseUrl))throw Error("配置");
+ return c;
+}
+function check(){
+ const c=current();
+ const descriptor=JSON.stringify([c.id,c.baseUrl,c.model]);
+ if(log&&log.descriptor!==descriptor)throw Error("配置改变");
+ $("info").textContent="自定义（OpenAI 兼容接口） · 代理（经本站 Workers） · "+c.baseUrl+" · "+c.model;
+ model=c.model;return descriptor
+}
+function parse(){
+ const list=$("sheet").value.trim().split(/\r?\n/).map(s=>s.split("|").map(v=>v.trim()));
+ if(list.length>10||list.some(a=>a.length!==4||!a[0]||!a[1]||!a[3]||a.join("").length>300))throw Error("格式");
+ return list;
+}
+const count=()=>log.past+log.calls.length;
+function show(){
+ $("sheet").disabled=$("past").disabled=!!log||running;
+ $("pause").disabled=!running;
+ $("start").disabled=running||!!log&&(count()>=80||log.rows.length>=log.list.length*4);
+ $("body").replaceChildren();
+ for(const mode of modes){
+  const rows=log?.rows.filter(r=>r.mode===mode)||[],calls=log?.calls.filter(r=>r.mode===mode)||[];
+  const sum=k=>calls.length&&calls.every(r=>Number.isSafeInteger(r[k]))?calls.reduce((t,c)=>t+c[k],0):null;
+  const n=rows.length,ok=rows.filter(x=>x.ok).length,total=sum("total"),tr=document.createElement("tr");
+  for(const v of [names[mode],ok+" / "+n,n?(100*ok/n).toFixed(1)+"%":null,calls.length,sum("input"),sum("output"),total,n&&total!=null?Math.round(total/n):null]){
+   const td=document.createElement("td");td.textContent=v??"—";tr.append(td)
+  }
+  $("body").append(tr)
+ }
+ $("rows").textContent=log?log.rows.map(r=>[r.i+1,names[r.mode],r.ok?"对":"错",r.answer||"未解",r.decision,r.first||"空",r.layers.join("/"),r.proof].join(" ")).join("\n"):"";
+}
+function turn(i,mode,p,expected){
+ return new Promise((resolve,reject)=>{
+ const fail=msg=>reject(Error(msg));
+ const begin=log.calls.length;
+ worker.onerror=()=>fail("程序加载异常");
+ worker.onmessage=async({data:m})=>{
+  try{
+   if(m.type==="result"&&log.calls.length>begin){
+    const r=m.result;
+    log.rows.push({i,mode,...r,ok:norm(r.answer)===norm(expected)});save();show();resolve();return;
+   }
+   if(m.type!=="request"||log.calls.length-begin>=2)return fail("模型未返回可解析的解答");
+   const wait=3200-(Date.now()-(log.calls.at(-1)?.time||0));
+   if(wait>0)await new Promise(r=>setTimeout(r,wait));
+   if(count()>=80||stop)return fail("已暂停");
+   check();
+   const {baseUrl,key,model}=current();
+   const {messages,temperature,max_tokens}=m;
+   const call={i,mode,time:Date.now(),chars:messages.reduce((n,v)=>n+v.content.length,0)};
+   log.calls.push(call);save();
+   report("累计 "+count()+" / 100 次 · 第 "+(i+1)+" 题 · "+names[mode]+" · 请求中");
+   const res=await fetch("/api/llm",{method:"POST",redirect:"error",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({baseUrl,key,model,messages,temperature,max_tokens,stream:false}),signal:AbortSignal.timeout(125000)});
+   call.status=res.status;save();
+   if(!res.ok)return fail("代理返回 HTTP "+res.status);
+   const obj=await res.json(),u=obj.usage||{};
+   call.input=u.prompt_tokens??u.input_tokens;call.output=u.completion_tokens??u.output_tokens;
+   call.total=u.total_tokens??(call.input+call.output);
+   call.cached=u.prompt_cache_hit_tokens??u.prompt_tokens_details?.cached_tokens;
+   call.reasoning=u.completion_tokens_details?.reasoning_tokens;
+   call.served=String(obj.model||"").replaceAll(key,"[隐藏]").slice(0,100);
+   call.ms=Date.now()-call.time;save();show();
+   if(!Number.isSafeInteger(call.total)||!obj.choices?.length)return fail("缺少模型用量或答案");
+   const content=obj.choices[0]?.message?.content;
+   if(typeof content!=="string"||!content.trim())return fail("模型返回空正文，结束原因 "+String(obj.choices[0]?.finish_reason||"未知").slice(0,30));
+   worker.postMessage({type:"response",choices:[{message:{content:content.replaceAll(key,"[隐藏]")}}]});
+  }catch{fail("代理请求或本地记录异常")}
+ };
+ worker.postMessage({type:"solve",mode,p,model});
+ });
+}
+async function start(lock){
+ if(!lock){report("另一个页面正在测试");return}
+ log=read();
+ if(!log){
+  const past=Number($("past").value);
+  if(!Number.isInteger(past)||past<0||past>=80)throw Error("请核对已用次数");
+  const list=parse(),descriptor=check();
+  log={past,list,descriptor,calls:[],rows:[]};save();
+ }
+ check();stop=false;running=true;show();report("正在准备第一题");
+ worker=new Worker("bench-worker.js?v=1");
+ for(let i=0;i<log.list.length;i++){
+  const [face,cat,hint,expected]=log.list[i];
+  for(let j=0;j<4;j++){
+   const mode=modes[(i+j)%4];
+   if(log.rows.some(x=>x.i===i&&x.mode===mode))continue;
+   if(stop||count()>=80)throw Error("已暂停");
+   await turn(i,mode,{face,cat,hint},expected);
+  }
+ }
+ report("首测完成 · 累计 "+count()+" / 100 次");
+}
+$("start").onclick=async()=>{
+ $("start").disabled=true;
+ try{await navigator.locks.request(slot,{ifAvailable:true},start)}
+ catch(e){report("已停止 · "+e.message+" · 累计 "+(log?count():0)+" / 100 次")}
+ finally{worker?.terminate();running=false;show()}
+};
+$("pause").onclick=()=>{stop=true;report("当前请求结束后暂停")};
+try{
+ check();
+ if(log){$("sheet").value=log.list.map(r=>r.join("|")).join("\n");$("past").value=log.past}
+ show();report(log?"已记录 "+count()+" / 100 次，已测 "+log.rows.length+" 组":"等待导入题目")
+}catch{report("请在模型设置中选择自定义 OpenAI 兼容接口，调用模式选择代理。")}
+</script></html>
