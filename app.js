@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.12.2 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.12.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -82,7 +82,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "2.12.2";
+var VER = "2.12.3";
 
 /* v2.10.0 培养式系统提示词：站内 AI 解谜助手的“训练大纲”。 */
 var SOLVE_SYSTEM_PROMPT = [
@@ -1960,7 +1960,8 @@ secAI += "<h2>智能作答（检索增强）</h2><div id=\"aiSolve\">";
 if (cfg.key) {
 secAI += '<p class="meta">将以《中文灯谜解题手册·01》提示词为基底，把站内检索到的方法算子、相似条目、对应表、汉字校验组装成提示词，' +
 "发给你的模型（" + esc(cfg.model) + "）作答；结果经面底不犯/字数/笔画自动校验，不合格标存疑，推断与疑点须注明。</p>" +
-'<label><input id="deepSolve" type="checkbox"> 深度复核（最多 3 次请求，默认快速 1 次）</label>' +
+'<label><input id="deepSolve" type="checkbox"> 深度复核（总计最多 3 次请求）</label>' +
+'<p class="meta">快速模式通常请求 1 次。若没有正文或输出被截断，最多自动恢复 1 次，可能产生额外用量。</p>' +
 '<div class="btnrow"><button class="btn" id="aiSolveBtn">让 AI 依据站内经验作答</button></div><div id="aiSolveOut"></div>';
 } else {
 secAI += '<div class="notice">未接入大模型：下方站内检索即离线辅助。去 <a href="#/settings">模型设置</a> ' +
@@ -2305,6 +2306,17 @@ el("followSave").onclick = function () { saveCurToBank(el("followFb")); };
 })
 .catch(function (err) {
 if (cancel.signal.aborted) { out.innerHTML='<div class="notice">作答已停止。</div>'; return; }
+if (err.code==="EMPTY_CONTENT" || err.code==="OUTPUT_LIMIT") {
+  var exact=learnModel().enabled ? learnModel().items.filter(function(item){
+    return item.origin==="mine" && faceKey(item.face,item.cat)===faceKey(p.face,p.cat) && item.answer;
+  }) : [];
+  out.innerHTML='<div class="notice">'+esc(err.message)+'。'+esc(llmErrHint(err,cfg))+'</div>' +
+    exact.map(function(item){
+      return '<div class="riddlebox"><b>我的题库 · 同面同目记录（非本次 AI 作答）</b><p>谜底：'+
+        esc(item.answer)+'</p><p>'+esc(item.explain || "暂无已存解析")+'</p></div>';
+    }).join("");
+  return;
+}
 out.innerHTML = '<div class="notice">作答失败：' + esc(err.message) + "。" + esc(llmErrHint(err, cfg)) +
 ' 站内检索结果仍可参考；可检查 <a href="#/settings">模型设置</a> 后重试。</div>';
 })
@@ -3875,7 +3887,9 @@ async function callLLMJSON(cfg, messages, maxTokens, onDelta, opts) {
   opts=opts || {};
   var ctx=opts.think ? thinkBegin(cfg,messages,opts.think) : null;
   if(ctx) ctx.requestCount=0;
-  var budget={left:opts.requireSteps && opts.budget!==3 ? 1 : 3};
+  // One extra transport recovery in quick mode only. Deep mode always shares its three slots.
+  var quick = opts.requireSteps && opts.budget!==3;
+  var budget={left:quick?1:3, recovery:!!quick};
   cfg=Object.assign({},cfg,{_thinkCtx:ctx,_budget:budget,_signal:opts.signal});
   var best=null, next=messages;
   try {
@@ -3906,6 +3920,9 @@ async function callLLMJSON(cfg, messages, maxTokens, onDelta, opts) {
   }
 }
 function llmErrHint(err, cfg) {
+  if (err.code==="EMPTY_CONTENT") return "接口已响应，但没有可用的最终答案。请查看复盘中的请求记录，或尝试其他模型。";
+  if (err.code==="OUTPUT_LIMIT") return "输出达到上限，请缩短提示或选择支持更长输出的模型。";
+  if (err.code==="FILTERED") return "本次请求已停止，不会自动重试。";
   var m = String((err && err.message) || err || "");
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(m))
     return cfg.mode === "direct"
@@ -4105,26 +4122,45 @@ function streamRender(id) {
 }
 /* LLM 调用：传 onDelta 时优先流式（边生成边渲染，推理模型不再整段干等）； */
 function llmSnippet(t) { return String(t || "").replace(/\s+/g, " ").trim().slice(0, 200); }
-/* content 可能是字符串或分段数组；推理模型 content 常为空、文本只在 reasoning(_content) */
+/* Only assistant text is an answer. Never promote hidden reasoning or arbitrary tool output. */
 function llmText(v) {
-  if (!v) return "";
-  if (typeof v === "string") return v;
-  if (Array.isArray(v)) return v.map(function (x) {
-    return typeof x === "string" ? x : (x && (x.text || x.content) || "");
-  }).join("");
-  return "";
+  if (typeof v==="string") return v;
+  if (Array.isArray(v)) return v.map(llmText).join("");
+  if (!v || typeof v!=="object" || (v.type && !["text","output_text","input_text"].includes(v.type))) return "";
+  return llmText(v.text || v.content || v.value);
 }
 function llmReasoning(o) { return o ? llmText(o.reasoning_content || o.reasoning) : ""; }
+function finalText(choice) {
+  if (!choice) return "";
+  return [choice.message?.content,choice.text,choice.delta?.content]
+    .map(llmText).find(s=>s.trim()) || "";
+}
 function callLLMOnce(cfg, messages, maxTokens, onDelta) {
-  cfg._recovered = false;
+  function finish(content, reasoning, reason, mode) {
+    thinkNote(cfg._thinkCtx,cfg,messages,content,reasoning,Date.now()-attemptStart,mode);
+    if (reason==="content_filter" || reason==="refusal") {
+      throw Object.assign(new Error("服务商已过滤本次输出"),{code:"FILTERED"});
+    }
+    var visible=content.replace(/^\s*(?:<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>\s*)+/i,"").trim();
+    if (/^<think(?:ing)?>/i.test(visible)) visible="";
+    if (reason==="length" && !(cfg._budget && Coach.parse(visible))) {
+      throw Object.assign(new Error("输出达到上限，未返回完整正文"),{code:"OUTPUT_LIMIT"});
+    }
+    if (!visible) {
+      var detail = reasoning ? "仅收到推理片段" : "未收到有效文本";
+      throw Object.assign(new Error(mode+"响应未返回最终正文（"+detail+"）"),{code:"EMPTY_CONTENT"});
+    }
+    return visible;
+  }
   /* OpenRouter 推理模型思考占额度：抑制思考强度且不回传思考，防 max_tokens 被思考耗尽写不到 JSON。 */
   var useReasoning = !_paramBadReasoning[cfg.baseUrl + "|" + cfg.model] && (cfg.provider === "openrouter" || /openrouter\.ai/i.test(cfg.baseUrl || "") || /qwen|glm|deepseek-r1|reason|think/i.test(cfg.model || ""));
   var attemptStart = 0;
-  function attempt(stream, withReasoning, exempt, tokens) {
+  async function attempt(stream, withReasoning, tokens, recovery) {
     if (cfg._signal?.aborted) throw new Error("已取消");
-    if (cfg._budget && !exempt) {
-      if (!cfg._budget.left) throw new Error("已达本轮请求上限。");
-      cfg._budget.left--;
+    if (cfg._budget) {
+      if (cfg._budget.left>0) cfg._budget.left--;
+      else if (recovery && cfg._budget.recovery) cfg._budget.recovery=false;
+      else throw new Error("已达本轮请求上限。");
     }
     if(cfg._thinkCtx) cfg._thinkCtx.requestCount++;
     attemptStart = Date.now();
@@ -4155,7 +4191,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
       signal: ctrl ? ctrl.signal : undefined
     }).then(function (res) {
       var ct = ((res.headers && res.headers.get("Content-Type")) || "").toLowerCase();
-      if (stream && res.ok && res.body && res.body.getReader && ct.indexOf("text/event-stream") >= 0)
+      if (res.ok && res.body && res.body.getReader && ct.indexOf("text/event-stream") >= 0)
         return readSSE(res, arm, onDelta);
       return res.text().then(function (txt) {
         clearTimeout(timer);
@@ -4172,70 +4208,60 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
           if (_ra) _e.retryAfter = parseFloat(_ra) || 0;
           throw _e;
         }
-        var msg = j.choices && j.choices[0] && j.choices[0].message;
-        var content = llmText(msg && msg.content);
-        var reasoning = llmReasoning(msg);
-        thinkNote(cfg._thinkCtx, cfg, messages, content, reasoning, Date.now() - attemptStart, "非流式");
-        if (!content) { var _ee=new Error("模型没有返回最终正文（思考占满输出额度）"); _ee.code="EMPTY_CONTENT"; throw _ee; }
-        if (onDelta) onDelta(content, reasoning);
-        if (j.choices[0].finish_reason === "length") content += "\n[[FINISH_LENGTH]]";
-        return content;
+        var choice=j.choices?.[0];
+        var content=finalText(choice), reasoning=llmReasoning(choice?.message || choice?.delta);
+        if (onDelta && content) onDelta(content,"");
+        return finish(content,reasoning,choice?.message?.refusal?"refusal":choice?.finish_reason,"非流式");
       });
-    }, function (err) {
-      clearTimeout(timer);
-      if (err && err.name === "AbortError")
+    }).catch(function(err) {
+      if (err?.name==="AbortError" && !cfg._signal?.aborted)
         throw new Error("请求超时：模型长时间无响应（HTTP 504）");
       throw err;
-    });
+    }).finally(function(){arm(true);});
   }
-  function readSSE(res, arm, onDelta) {
-    var reader = res.body.getReader(), dec = new TextDecoder();
-    var buf = "", content = "", reasoning = "", sawData = false, finishReason = "";
+  async function readSSE(res, arm, onDelta) {
+    var reader=res.body.getReader(), dec=new TextDecoder();
+    var buf="", content="", snapshot="", reasoning="", finishReason="", done=false;
     function handleLine(line) {
-      line = line.trim();
-      if (line.indexOf("data:") !== 0) return;
-      var data = line.slice(5).trim();
-      if (!data || data === "[DONE]") return;
-      var j; try { j = JSON.parse(data); } catch (e) { return; }
-      if (j.error) throw new Error(((j.error.message || j.error) + "") + "（流式中途报错）");
-      var ch = j.choices && j.choices[0];
-      if (ch && ch.finish_reason) finishReason = ch.finish_reason;
-      var d = ch && (ch.delta || ch.message || (ch.text ? { content: ch.text } : null));
-      if (!d) return;
-      sawData = true;
-      var rd = llmReasoning(d), cd = llmText(d.content);
-      if (rd) reasoning += rd;
-      if (cd) content += cd;
-      if (onDelta && (cd || rd)) onDelta(content, reasoning);
+      if (done) return;
+      line=line.trim();
+      if (!line.startsWith("data:")) return;
+      var data=line.slice(5).trim();
+      if (data==="[DONE]") { done=true; return; }
+      if (!data) return;
+      var j;
+      try { j=JSON.parse(data); } catch (_) { return; }
+      if (j.error) throw new Error(String(j.error.message || j.error)+"（流式中途报错）");
+      var ch=j.choices?.[0];
+      if (!ch) return;
+      if (ch.finish_reason && finishReason!=="refusal") finishReason=ch.finish_reason;
+      if (ch.finish_reason==="content_filter" || ch.delta?.refusal || ch.message?.refusal) finishReason="refusal";
+      var part=llmText(ch.delta?.content);
+      var full=llmText(ch.message?.content);
+      if (full.trim()) snapshot=full;
+      if (part) content+=part;
+      else if (!full) content+=llmText(ch.text);
+      reasoning+=llmReasoning(ch.delta) || llmReasoning(ch.message);
+      if (onDelta && (part || full || reasoning)) onDelta(content || snapshot,reasoning);
     }
-    function pump() {
-      return reader.read().then(function (r) {
-        if (r.done) {
-          arm(true);
-          if (buf) buf.split("\n").forEach(handleLine);
-          thinkNote(cfg._thinkCtx, cfg, messages, content, reasoning, Date.now() - attemptStart, "流式");
-
-          if (!content) { var _se=new Error(sawData
-            ? "模型未返回内容（流式只有空分片" + (reasoning ? "，思考 " + reasoning.length + " 字占满额度" : "") + "）"
-            : "模型未返回内容（流式无数据）"); _se.code="EMPTY_CONTENT"; throw _se; }
-          if (finishReason === "length") content += "\n[[FINISH_LENGTH]]";
-          return content;
-        }
-        arm();
-        buf += dec.decode(r.value, { stream: true });
-        var lines = buf.split("\n");
-        buf = lines.pop();
+    try {
+      while (!done) {
+        var r=await reader.read();
+        buf+=dec.decode(r.value,{stream:!r.done});
+        var lines=buf.split("\n");
+        buf=lines.pop();
         lines.forEach(handleLine);
-        return pump();
-      }, function (err) {
-        arm(true);
-        if (err && err.name === "AbortError")
-          throw new Error("请求超时：模型长时间无新输出（HTTP 504）" +
-            (content ? "，已收到部分内容" : ""));
-        throw err;
-      });
+        if (r.done) { handleLine(buf); break; }
+        arm();
+      }
+      // Some gateways emit both deltas and a final full message; never append both.
+      var body = snapshot && (!content.trim() || snapshot.startsWith(content) || Coach.parse(snapshot))
+        ? snapshot : content;
+      return finish(body,reasoning,finishReason,"流式");
+    } finally {
+      arm(true);
+      reader.cancel().catch(function(){});
     }
-    return pump();
   }
   function tryAttempt(stream) {
     return attempt(stream, useReasoning).catch(function (err) {
@@ -4247,20 +4273,20 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
       throw err;
     });
   }
-  var got = false, gotContent = false, userOnDelta = onDelta;
-  if (onDelta) onDelta = function (c, r) { if (c || r) got = true; if (c) gotContent = true; userOnDelta(c, r); };
-  /* 正文为空（思考占满额度）：豁免预算、加大额度流式重试一次，不算作答次数 */
-  function recover(err) {
-    if (cfg._signal?.aborted || gotContent || err.code !== "EMPTY_CONTENT" || cfg._recovered) throw err;
-    cfg._recovered = true;
-    var big = Math.min(16000, Math.max(8000, (maxTokens || 600) * 2));
-    return attempt(true, useReasoning, true, big);
-  }
-  if (!onDelta) return tryAttempt(false).catch(recover);
-  return tryAttempt(true).catch(function (err) {
-    if (err.code === "EMPTY_CONTENT") return recover(err);
-    /* 已出字后失败不回退（避免重复计费/重复输出）；出字前失败回退非流式 */
-    if (cfg._signal?.aborted || got || (cfg._budget && !cfg._budget.left) || (err.status && err.status!==400)) throw err;
+  var got = false, userOnDelta = onDelta;
+  if (onDelta) onDelta = function (c,r) { if (c || r) got=true; userOnDelta(c,r); };
+  return tryAttempt(!!onDelta).catch(function (err) {
+    if (cfg._signal?.aborted || err.code==="FILTERED") throw err;
+    if (err.code==="EMPTY_CONTENT" || err.code==="OUTPUT_LIMIT") {
+      if (cfg._budget && !cfg._budget.left && !cfg._budget.recovery) throw err;
+      if (cfg._budget?.recovered) throw err;
+      if (cfg._budget) cfg._budget.recovered=true;
+      var tokens=maxTokens || 600;
+      if (err.code==="OUTPUT_LIMIT") tokens=Math.min(16000,Math.max(8000,tokens*2));
+      // A second identical stream does not repair a gateway that drops all deltas.
+      return attempt(false,false,tokens,true);
+    }
+    if (!onDelta || got || (cfg._budget && !cfg._budget.left) || (err.status && err.status!==400)) throw err;
     return tryAttempt(false);
   });
 }
@@ -4284,16 +4310,7 @@ function _callLLMInner(cfg,messages,maxTokens,onDelta){
     var attemptNo=0;
     function go(){
       attemptNo++;
-      return callLLMOnce(cfg,messages,maxTokens,onDelta).then(function(txt){
-        if(/\[\[FINISH_LENGTH\]\]/.test(txt||"")){
-          var clean=String(txt).replace("[[FINISH_LENGTH]]","");
-          if(attemptNo<2 && (maxTokens||600)<16000)
-            return _sleep(800).then(function(){maxTokens=Math.min(16000,(maxTokens||600)*2);cfg._recovered=false;if(cfg._budget)cfg._budget.left++;return go();});
-          return clean;
-        }
-        if(!String(txt||"").trim() && attemptNo<2) return _sleep(1000).then(go);
-        return txt;
-      }).catch(function(err){
+      return callLLMOnce(cfg,messages,maxTokens,onDelta).catch(function(err){
         if (cfg._signal?.aborted || (cfg._budget && !cfg._budget.left)) throw err;
         if(_isRetryable(err)&&attemptNo<3){
           var wait=(err&&err.retryAfter)?Math.min(60000,err.retryAfter*1000):Math.min(30000,2000*Math.pow(2,attemptNo-1))+Math.random()*1000;
