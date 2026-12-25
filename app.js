@@ -1202,7 +1202,7 @@ return '<div class="solve-field"><label for="' + faceId + '">谜面</label>' +
 '<input type="text" id="' + hintId + '" value="' + esc(hint || "") +
 '" placeholder="如：离合、会意法、粉底格（可留空）" autocomplete="off" aria-label="提示"></div>' : "") +
 ocrBlockHtml(faceId) +
-'<div class="solve-submit"><button class="btn" type="submit">让 AI 回答谜底</button> ' +
+'<div class="solve-submit"><button class="btn" type="submit">本机试解与检索</button> ' +
 '<button class="btn ghost" type="button" data-clear-draft>清空</button></div>' +
 '<div class="meta" id="' + faceId + '-paste-note" aria-live="polite">也可以把整段粘贴到谜面框（如“谜面：… 谜目：打一字 提示：离合”或“…（打一成语）”），系统会自动拆到各栏，拆完请核对。</div>';
 }
@@ -1214,7 +1214,7 @@ function bindDraft(faceId, catId, hintId) {
   var f = el(faceId), c = el(catId), h = hintId ? el(hintId) : null;
   if (!f || !c) return;
   function save() { saveDraft(f.value, c.value, h ? h.value : ""); }
-  [f, c, h].forEach(function (elm) { if (elm) { elm.addEventListener("input", function () { save(); var out = el("solveOut"); if (out && out.innerHTML) out.innerHTML = '<div class="notice">题目已修改，上一题结果已清除，点「让 AI 回答谜底」重新作答。</div>'; }); elm.addEventListener("change", save); } });
+  [f, c, h].forEach(function (elm) { if (elm) { elm.addEventListener("input", function () { save(); var out = el("solveOut"); if (out && out.innerHTML) out.innerHTML = '<div class="notice">题目已修改，上一题结果已清除，点「本机试解与检索」重新作答。</div>'; }); elm.addEventListener("change", save); } });
   f.addEventListener("paste", function () { setTimeout(save, 50); }); /* 粘贴自动拆谜目后也存 */
   var clr = qs(document, "[data-clear-draft]");
   if (clr) clr.onclick = function () {
@@ -1735,10 +1735,9 @@ var initHint = qs.get("hint") || draft.hint || "";
 if (hasQs) saveDraft(parsed.face, parsed.cat, initHint);
 var cfg = llmCfg();
 app.innerHTML = crumb([["AI 解谜助手"]]) + "<h1>AI 解谜助手</h1>" +
-'<p class="lede">输入谜面与谜目：站内检索线索词/迁移信号/对应表命中的候选方法、有解析例谜相似检索、' +
-"汉字库笔画与部件离线校验（字谜/歇后语已独立归档，只在题库页浏览）；" +
-(cfg.key? "已接入模型，可在此基础上智能作答。":
-'尚未接入模型——先看站内检索结果，去 <a href="#/settings">模型设置</a> 填自己的 Key 可解锁完整作答。') + "</p>" +
+'<p class="lede">先在本机试解并检索，不消耗模型额度。位置明确的字谜可以直接教它。' +
+(cfg.key? "如需模型作答，再选择策略并点击「开始作答」。":
+'需要模型作答时，可在<a href="#/settings">模型设置</a>中配置。') + "</p>" +
 '<form class="bigsearch" id="solveForm"><span class="strip" aria-hidden="true">元宵灯谜</span>' +
 solveFormHtml("face", "cat", parsed.face, parsed.cat, "hint", initHint) + "</form>" +
 '<div id="solveOut"></div>' + savedHtml();
@@ -1872,8 +1871,7 @@ secAI+='<h2>智能作答</h2><div id="aiSolve">';
 if (cfg.key) {
 secAI+=Panels.controls();
 } else {
-secAI += '<div class="notice">未接入大模型：下方站内检索即离线辅助。去 <a href="#/settings">模型设置</a> ' +
-"选渠道填自己的 Key（只存本机），即可解锁检索增强作答（谜底+方法链+别解点+扣合说明+疑点）。</div>";
+secAI+='<p class="meta">接入模型后可尝试独立作答和辅助复核。<a href="#/settings">模型设置</a></p>';
 }
 secAI += "</div>";
 /* 结果顺序：①智能作答 ②候选方法推荐，其后相似/校验/对应/解析部件/相关单元；序号按实际出现的板块连续编号 */

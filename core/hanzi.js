@@ -99,13 +99,20 @@ function solve(p,map,extra,rules=[]) {
     }
   }
   if (n===2 && /离合|拆字|增损/.test(p.hint)) {
-    const words=Object.values(extra?.dicts || {}).filter(d=>new RegExp(d.trigger).test(p.cat))
-      .flatMap(d=>d.entries || []).filter(w=>Array.from(w).length===2);
+    const dicts=Object.entries(extra?.dicts || {}).filter(([,d])=>new RegExp(d.trigger).test(p.cat));
+    const words=dicts.flatMap(([,d])=>d.entries || []).filter(w=>Array.from(w).length===2);
     if (words.length) for (const row of Coach.plans(p.face,map)) {
       for (const w of Coach.lookup(row,words,map)) {
         const shape=c=>Coach.split(c,map).join("+")||c;
-        add(w,row.proof+"；余 "+row.left.map(shape).join("、")+"；词典匹配 "+
-          Array.from(w,c=>c+"("+shape(c)+")").join("、")+"，须核实共笔与词义");
+        const source=dicts.filter(([,d])=>d.entries.includes(w)).map(([name])=>name).join("、");
+        const available=row.left.flatMap(c=>Coach.split(c,map).length?Coach.split(c,map):[c]);
+        function explain(c) {
+          const parts=Coach.split(c,map);
+          if (!parts.length) return c;
+          return c+"（"+parts.map(x=>available.includes(x)?x:shape(x)).join("、")+"）";
+        }
+        add(w,row.proof+"；余 "+row.left.map(shape).join("、")+"。"+source+"词典匹配 "+
+          Array.from(w,explain).join("、")+"，须核实共笔与词义");
       }
     }
   }
