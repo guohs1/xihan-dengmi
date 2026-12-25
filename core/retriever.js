@@ -1,7 +1,7 @@
 "use strict";
 /* 溪寒灯谜 · retriever */
 window.DengmiCore = window.DengmiCore || {};
-window.DengmiCore.retriever = function ({Coach,norm,getMap,CORE_OPS,reflectRelevant,learnLocal}) {
+window.DengmiCore.retriever = function ({Coach,norm,getMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive}) {
 function dictHits(p, extra) {
   if (!extra || !extra.dicts || !p.cat) return "";
   var out = [], _hanziMap=getMap();
@@ -46,6 +46,10 @@ function assistance(p,ctx,local,mode) {
   }
   if (full) {
     if (enabled) {
+      if(glyph&&!/谐音|用典|会意|象形/.test(p.hint||"")){
+        const guard=Adaptive.safeguards(state,p)[0];
+        if(guard)add("已确认错例归纳",guard.text,60);
+      }
       for (const r of reflectRelevant(p.face,p.cat,p.hint,2)) {
         if (!/^r[a-z0-9]{1,40}$/.test(r.id) || !r.rule || String(r.rule).length>120) continue;
         if (r.correctAnswer && String(r.rule).includes(r.correctAnswer)) continue;
@@ -55,7 +59,7 @@ function assistance(p,ctx,local,mode) {
         add("已审核规律","["+r.id+"] "+r.rule,170);
       }
     }
-    if (glyph) add("类别词典",dictHits(p,ctx.extra),85);
+    if(glyph&&!local.length)add("类别词典",dictHits(p,ctx.extra),85);
     // Require two cues, reject same/contained clues and unreviewed case studies.
     const tags=Coach.features(f,p.hint);
     const similar=(ctx.sims||[]).find(x=>{
@@ -67,6 +71,7 @@ function assistance(p,ctx,local,mode) {
       return x.score>=20 && tags.some(t=>features.includes(t));
     });
     if (similar) add("同类例题",similar.face+" → "+similar.answer+"，"+similar.explain,110);
+    if(local.length&&/离合|增损|拆字/.test(p.hint||""))return {blocks,rules};
     const ops=(ctx.recs||[]).slice(0,2).map(r=>CORE_OPS[r.id]).filter(Boolean);
     if (ops.length) add("可试操作",ops.join("、"),90);
     const signals=(ctx.signals || []).slice(0,1).map(x=>x.words.join("/")+" → "+x.sig.op);

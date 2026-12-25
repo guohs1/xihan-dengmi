@@ -1,15 +1,18 @@
 "use strict";
-/* 溪寒灯谜 · solver */
 window.DengmiCore = window.DengmiCore || {};
-window.DengmiCore.solver = function ({norm,Prompt,Retriever,callLLMJSON,solveIssues,thinkBegin,thinkFinish}) {
+window.DengmiCore.solver = function ({Prompt,Retriever,Evidence,callLLMJSON,solveIssues,thinkBegin,thinkFinish}) {
 
-const rank={unresolved:0,tentative:1,proposed:2};
 async function run(options) {
-  const {cfg,p,mode="auto"}=options;
+  const {cfg,p,mode="auto",deep=false}=options;
+  if (!["pure","solo","glyph","auto"].includes(mode)) throw Error("未知模式");
   const session=thinkBegin(cfg,Prompt.messages(p,mode),{kind:"智能作答",face:p.face,cat:p.cat,hint:p.hint});
   session.requestCount=0;
+  session.trace={mode,limit:deep&&["auto","glyph"].includes(mode)?3:2,requests:0,
+    first:"",attempts:[],materials:[],chosen:null};
   try {
     const output=await rounds(options,session);
+    session.trace.tokens=session.parts.length===session.requestCount&&session.parts.every(c=>c.usage?.total!=null)
+      ?session.parts.reduce((sum,c)=>sum+c.usage.total,0):null;
     const log=thinkFinish(session,output.result,null);
     if(log) Object.defineProperty(output.result,"_attemptId",{value:log.id});
     return output;
@@ -18,66 +21,76 @@ async function run(options) {
     throw e;
   }
 }
+
+function review(last,best){
+  if(last?.error)return "上次未生成完整可用答案。核查参考材料，写简短完整 JSON。";
+  if(best?.entry.tier>=3)return "独立核验每个部件和歧义，有反例就改正。";
+  const problems=last?.issues?.slice(0,2).join("、")||"依据不足";
+  return "上轮疑点："+problems.slice(0,95)+"。换断句复核，只保留能逐项验证的解。";
+}
 async function rounds({cfg,p,ctx,local,mode="auto",deep=false,signal,onDelta},session) {
-  if (!["pure","solo","glyph","auto"].includes(mode)) throw Error("未知模式");
   const canAssist=mode==="auto" || mode==="glyph";
-  const limit=deep && canAssist ? 3 : 2;
-  const pool={left:limit,recovered:false,assistNext:canAssist};
-  let interrupted="";
-  const trace={mode,limit,requests:0,first:"",attempts:[],materials:[]};
-  let best=null, selected=[], warning="";
-  for (let round=0;round<(deep?3:2) && pool.left>0;round++) {
-    if(signal?.aborted) throw Error("已取消");
-    const assist=round>0;
-    if(assist && !canAssist) break;
-    const pack=assist ? Retriever.assistance(p,ctx,typeof local==="function"?local():local,mode) : {blocks:[],rules:[]};
-    const gap=!assist?"":interrupted?
-      "上一轮未生成完整正文。优先核验参考候选，逐项检查删减、重组与谜目，不合则放弃。分段只照录谜面原词，操作与结果各写一次；只给简短完整 JSON，不穷举。":
-      best?.decision==="proposed"?"独立复核，寻找遗漏与反例，保留能闭合的结果。":
-      "重新尝试不同断句或组字方式。上轮问题："+(best?solveIssues(best,p).join("、").slice(0,90)||"依据不足":"缺少有效 JSON");
-    const messages=Prompt.messages(p,mode,pack.blocks,gap);
-    const stage=interrupted?"截断或空响应后复核":assist?"辅助复核":"独立分析";
-    const entry={stage,chars:messages.reduce((n,m)=>n+m.content.length,0),ids:pack.rules.map(x=>x.id)};
+  const trace=session.trace;
+  const pool={left:trace.limit,recovered:false,assistNext:canAssist};
+  const rows=[], notices=[];
+  let best, tied=false, candidates;
+  for(let round=0;round<(canAssist?trace.limit:1)&&pool.left>0;round++){
+    if(signal?.aborted)throw Error("已取消");
+    const assist=round>0, previous=trace.attempts.at(-1);
+    const interrupted=["OUTPUT_LIMIT","EMPTY_CONTENT"].includes(previous?.error);
+    if(assist&& !candidates)candidates=(typeof local==="function"?local():local)||[];
+    const pack=assist?Retriever.assistance(p,ctx,candidates,mode):{blocks:[],rules:[]};
+    const messages=Prompt.messages(p,mode,pack.blocks,assist?review(previous,best):"");
+    const entry={stage:interrupted?"截断或空响应后复核":assist?"辅助复核":"独立分析",
+      chars:messages.reduce((n,m)=>n+m.content.length,0),ids:pack.rules.map(x=>x.id),issues:[],facts:[],types:[]};
     trace.attempts.push(entry);
-    if (assist) trace.materials=pack.blocks;
-    let r;
+    if(assist)trace.materials=pack.blocks;
+    let r, proof;
+    const start=session.requestCount;
     try {
       r=await callLLMJSON(cfg,messages,32768,interrupted?undefined:onDelta,{
-        requireSteps:true,face:p.face,cat:p.cat,hint:p.hint,signal,pool,single:true,session
-      });
-    } catch(e) {
-      entry.error=e.code||"请求失败";
-      if(signal?.aborted || e.code==="FILTERED") throw e;
-      if(canAssist && pool.left && round===0){
-        if(e.code==="BAD_JSON") continue;
-        if(e.code==="OUTPUT_LIMIT" || e.code==="EMPTY_CONTENT"){
-          interrupted=e.code;
-          warning=(e.code==="OUTPUT_LIMIT"?"首轮输出达到上限":"首轮未返回正文")+"，以下为辅助复核结果。";
-          continue;
+        requireSteps:true,face:p.face,cat:p.cat,hint:p.hint,signal,pool,single:true,session,
+        onProof:value=>{proof=value},
+        onParsed:obj=>{
+          if(JSON.stringify(obj).length<=12000)entry.submitted=obj;
+          else entry.omitted=true;
         }
+      });
+    }catch(e){
+      entry.error=e.code||"请求失败";entry.reason="无有效正文或请求失败";
+      if(signal?.aborted||e.code==="FILTERED")throw e;
+      if(canAssist&&pool.left&&round===0&&["BAD_JSON","OUTPUT_LIMIT","EMPTY_CONTENT"].includes(e.code)){
+        notices.push("首轮未取得完整解答，已转入辅助复核。");continue;
       }
-      if(!best) throw e;
-      warning="复核未完成，保留已有结果。"+e.message;
-      break;
+      if(!rows.length)throw e;
+      notices.push("复核未完成。"+e.message);break;
+    }finally{
+      entry.requests=session.requestCount-start;trace.requests=session.requestCount;
     }
-    if(signal?.aborted) throw Error("已取消");
-    entry.answer=r.answer;
-    entry.decision=r.decision;
-    if(!round) trace.first=r.answer;
-    if (best && best.decision==="proposed" && r.decision==="proposed" && norm(best.answer)!==norm(r.answer)) {
-      warning="两轮候选冲突（"+best.answer+" / "+r.answer+"），请核对后再学习。";
-      best.decision="tentative"; best.confidence="存疑";
-      break;
-    }
-    if (!best || rank[r.decision]>rank[best.decision]) {
-      best=r; selected=pack.rules;
-    }
-    if (best.decision==="proposed" && (!deep || assist)) break;
+    if(signal?.aborted)throw Error("已取消");
+    const grade=Evidence.grade(r,p,solveIssues,proof);
+    Object.assign(entry,{answer:r.answer,decision:r.decision,...grade});
+    if(!round)trace.first=r.answer;
+    rows.push({r,entry,rules:pack.rules});
+    ({winner:best,tied}=Evidence.decide(rows));
+    const verified=best?.entry.tier===4;
+    if(best&&!tied&&(!deep||assist)&&(verified||(best.r.decision==="proposed"&&best.entry.tier>=3)))break;
   }
-  if(!best) throw Error("未取得有效候选");
-  trace.requests=limit-pool.left;
-  return {result:best,selected,trace,warning};
+  if(!rows.length)throw Error("未取得有效候选");
+  let result,selected=[];
+  if(!best||tied){
+    const choices=tied?[...new Set(rows.filter(v=>v.entry.tier===best.entry.tier&&
+      v.entry.issues.length===best.entry.issues.length).map(v=>v.r.answer))].sort():[];
+    const why=tied?"候选冲突，证据相当："+choices.join("、")+"。暂不定案。":"未找到通过核验的候选，请查看分轮记录。";
+    notices.push(why);
+    result={answer:"",steps:[],methods:[],decision:tied?"tentative":"unresolved",confidence:"存疑",notes:why,alternatives:choices};
+  }else{
+    result=best.r;selected=best.rules;
+    trace.chosen=trace.attempts.indexOf(best.entry)+1;
+    if(best.entry.tier===1){result.decision="tentative";result.confidence="存疑"}
+  }
+  trace.warning=notices.join(" ");
+  return {result,selected,trace,warning:trace.warning};
 }
-
 return {run};
 };

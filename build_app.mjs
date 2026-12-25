@@ -11,6 +11,7 @@ const inputs = [
   "core/hanzi.js",
   "core/adaptive.js",
   "core/retriever.js",
+  "core/evidence.js",
   "core/solver.js",
   "core/panels.js",
   "app.js"

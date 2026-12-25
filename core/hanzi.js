@@ -19,6 +19,8 @@ function parse(p) {
   const f=norm(p.face);
   if (!/^(?:打|猜)?(?:一?字|字谜|少笔字|[零一二三四五六七八九十\d]+[笔画]字)$/.test(norm(p.cat)) ||
       (p.hint && /谐音|会意|用典|象形|谜格/.test(p.hint)) || f.length>32) return null;
+  const double=/^(\p{Script=Han})(?:去掉?|减去?|脱去)(\p{Script=Han})(\p{Script=Han})(?:去掉?|减去?|脱去)(\p{Script=Han})(?:(上下|左右|内外)(?:排好|组合|拼合|相合)?)?$/u.exec(f);
+  if(double)return {op:"double",a:double[1],b:double[2],c:double[3],d:double[4],order:double[5]};
   for (const [op,re] of templates) {
     const m=re.exec(f);
     if (m) return {op,a:m[1],b:m[2]};
@@ -63,7 +65,18 @@ function solve(p,map,extra,rules=[]) {
   const t=parse(p);
   if (t && map) {
     const {op,a,b}=t;
-    if (op==="swap") {
+    if(op==="double"){
+      const x=Coach.subtract(a,b,map), y=Coach.subtract(t.c,t.d,map);
+      if(!x||!y)return [];
+      const layouts=t.order?[{"上下":"⿱","左右":"⿰","内外":"⿴"}[t.order]]:["⿱","⿰","⿴"];
+      for(const layout of layouts){
+        const pairs=t.order?(t.order==="内外"?[[y,x]]:[[x,y]]):[[x,y],[y,x]];
+        for(const parts of pairs){
+          const ids=layout+parts.join("");
+          for(const c of index(map).get(ids)||[])add(c,a+"去"+b+"得"+x+"，"+t.c+"去"+t.d+"得"+y+"，"+ids+"＝"+c);
+        }
+      }
+    }else if (op==="swap") {
       const [layout,x,y]=structure(a,map);
       if (layout && (x===b || y===b)) {
         const parts=new Set();
