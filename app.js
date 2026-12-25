@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.12.2 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v2.12.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -82,7 +82,10 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "2.12.2";
+var VER = "2.12.3";
+/* 缓存拆版（v2.12.3）：题库分片用数据自己的版本，不随 app 升版失效；
+   重建大题库（build_bigdata）时同步升 DATA_VER，重建经验库（build_learning）时升 LEARN_VER */
+var DATA_VER = "2.1.0", LEARN_VER = "2.5.1";
 
 /* v2.10.0 培养式系统提示词：站内 AI 解谜助手的“训练大纲”。 */
 var SOLVE_SYSTEM_PROMPT = [
@@ -98,7 +101,7 @@ var SOLVE_FORMAT = '逐段覆盖原文，未解填空字符串。只在实际使
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
-    _fetchCache[path] = fetch(path + "?v=" + VER).then(function (res) {
+    _fetchCache[path] = fetch(path + "?v=" + (path.indexOf("learning.json") >= 0 ? LEARN_VER : DATA_VER)).then(function (res) {
       if (!res.ok) throw new Error(path + " 加载失败（HTTP " + res.status + "）");
       return res.json();
     }).catch(function (e) { delete _fetchCache[path]; throw e; });
@@ -3309,6 +3312,86 @@ function llmCfg() {
   return cur || { provider: PROVIDERS[0].id, baseUrl: PROVIDERS[0].baseUrl, model: PROVIDERS[0].model, key: "", mode: PROVIDERS[0].cors ? "direct" : "proxy" };
 }
 
+/* 配置分享链接/二维码（v2.12.3）：配置编码进 URL hash 片段（# 后内容不发送到服务器），
+   新设备打开链接自动导入并立即清除地址栏中的 Key。链接本身即含 Key，只发给自己的设备。 */
+function cfgShareEncode(list, currentId) {
+  var payload = { v: 1, cur: 0, list: list.map(function (c) {
+    return { name: c.name || "", provider: c.provider || "custom", baseUrl: c.baseUrl || "",
+             model: c.model || "", key: c.key || "", mode: c.mode === "proxy" ? "proxy" : "direct" };
+  }) };
+  list.forEach(function (c, i) { if (c.id === currentId) payload.cur = i; });
+  var bytes = new TextEncoder().encode(JSON.stringify(payload));
+  var bin = ""; bytes.forEach(function (b) { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function cfgShareDecode(code) {
+  var b64 = String(code || "").replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4) b64 += "=";
+  var bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  var payload = JSON.parse(new TextDecoder().decode(bytes));
+  if (!payload || !Array.isArray(payload.list) || !payload.list.length) throw new Error("链接里没有配置");
+  payload.list = payload.list.slice(0, 20).map(function (c) {
+    c = c || {};
+    var baseUrl = String(c.baseUrl || "").replace(/\/$/, "");
+    if (!/^https:\/\//i.test(baseUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(baseUrl))
+      throw new Error("配置里的接口地址不是 https，已拒绝导入");
+    var pid = PROVIDERS.some(function (x) { return x.id === c.provider; }) ? c.provider : "custom";
+    return { name: String(c.name || providerName(pid)).slice(0, 60), provider: pid,
+             baseUrl: baseUrl.slice(0, 300), model: String(c.model || "").slice(0, 100),
+             key: String(c.key || "").slice(0, 300), mode: c.mode === "proxy" ? "proxy" : "direct" };
+  });
+  payload.cur = Math.min(Math.max(parseInt(payload.cur) || 0, 0), payload.list.length - 1);
+  return payload;
+}
+var _importMsg = "";
+function cfgShareImport(code) {
+  var payload = cfgShareDecode(code), st = llmStore(), added = 0, curId = "";
+  payload.list.forEach(function (c, i) {
+    var dup = st.list.filter(function (x) {
+      return x.provider === c.provider && x.baseUrl === c.baseUrl && x.model === c.model && x.key === c.key;
+    })[0];
+    if (dup) { if (i === payload.cur) curId = dup.id; return; }
+    c.id = "c" + Date.now() + Math.floor(Math.random() * 100000) + i;
+    st.list.push(c); added++;
+    if (i === payload.cur) curId = c.id;
+  });
+  if (curId) st.currentId = curId;
+  saveLlmStore(st);
+  return { added: added, total: payload.list.length,
+           name: payload.list[payload.cur].name || providerName(payload.list[payload.cur].provider) };
+}
+function cfgShareLink(list, currentId) {
+  return location.origin + location.pathname + "#/import?c=" + cfgShareEncode(list, currentId);
+}
+var _qrLoading = null;
+function loadQrLib() { /* 二维码本地生成，Key 不发给任何图片服务；库按需加载（同 OCR 方式） */
+  if (window.qrcode) return Promise.resolve();
+  if (!_qrLoading) _qrLoading = new Promise(function (resolve, reject) {
+    var sc = document.createElement("script");
+    sc.src = "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js";
+    sc.onload = resolve; sc.onerror = function () { _qrLoading = null; reject(new Error("二维码库加载失败，可直接复制链接")); };
+    document.head.appendChild(sc);
+  });
+  return _qrLoading;
+}
+function drawQr(box, text) {
+  return loadQrLib().then(function () {
+    var qr = window.qrcode(0, "M");
+    qr.addData(text, "Byte"); qr.make();
+    var n = qr.getModuleCount(), cell = Math.max(3, Math.floor(264 / n)), size = n * cell;
+    var cv = document.createElement("canvas");
+    cv.width = cv.height = size + cell * 2;
+    cv.style.cssText = "width:min(264px,80vw);height:auto;background:#fff;border:1px solid var(--border,#ddd);border-radius:8px";
+    var ctx = cv.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = "#000";
+    for (var r = 0; r < n; r++) for (var c = 0; c < n; c++)
+      if (qr.isDark(r, c)) ctx.fillRect((c + 1) * cell, (r + 1) * cell, cell, cell);
+    box.innerHTML = ""; box.appendChild(cv);
+  });
+}
+
 /* AI出谜结果归一（v2.10.1）：字段别名全兼容，谜面不再因字段名不同被丢 */
 function normalizeGenerated(r) {
   if (!r || typeof r !== "object") return { face: "", category: "", answer: "", explain: "" };
@@ -3936,6 +4019,8 @@ function viewSettings() {
     '<p class="lede"><b>两步接入：选渠道 → 填 Key → 保存。</b>接口地址、推荐模型、调用模式已按渠道预填好，不用改；想换模型或自定义接口再展开「高级选项」。可保存多条配置，限流时请手动选择其他渠道。' +
     "<b>Key 只存在你这台设备的浏览器本地（localStorage）</b>；代理模式下 Key 经本站 Workers 转发给模型厂商，只过路、不落盘、不记录。</p>" +
     '<h2>我的配置</h2><div id="cfgList"></div>' +
+    '<div class="btnrow"><button class="btn plain" type="button" id="shareAllBtn">分享全部配置（链接/二维码）</button></div>' +
+    '<div id="shareBox" hidden></div>' +
     '<h2 id="formTitle">添加新配置</h2>' +
     '<form class="toolbar" id="sf" style="align-items:start">' +
     '<div class="field grow"><label for="prov">① 选渠道（免费的排前面）</label><select id="prov">' +
@@ -3963,7 +4048,8 @@ function viewSettings() {
     "<li>移动云 MClaw 预设地址 https://ai.yun.139.com/api/llm/102001/v1（少 /v1 会报“资源不存在”），直连跨域请用代理模式；非官方接口，Key 以移动云盘为准。</li>" +
     "<li>免费渠道预设（Groq/OpenRouter/Gemini/硅基流动/魔搭/Z.AI）据 awesome-free-ai-apis 清单 2026-12-10 核实版整理，免费额度与模型清单常变，以各平台控制台为准；注册拿 Key 后填入即可，多存几条轮换防限流。</li>" +
     "<li>费用由你所选厂商按其规则计，每次作答/出谜约一次对话调用；建议用免费额度或设消费上限。</li>" +
-    "<li>换设备/清浏览器数据后 Key 会消失，需重新填；不要在公共电脑保存 Key。</li></ul>";
+    "<li>换设备可用上方「分享配置」生成链接/二维码，新设备打开或扫码即自动导入；<b>链接里含 Key，只发给自己的设备，不要转发给别人</b>，导入后地址栏会自动清除。Key 不经服务器（在链接 # 后面）。</li>" +
+    "<li>换设备/清浏览器数据后 Key 会消失，也可重新填；不要在公共电脑保存 Key。</li></ul>";
   var prov = el("prov"), fb = el("sfb");
   bindOcrMini(el("sf"), function (text) {
     var t = String(text || ""), filled = [], m;
@@ -4024,6 +4110,7 @@ function viewSettings() {
           '<td><button class="btn plain" type="button" data-act="use" data-id="' + c.id + '"' + (cur ? " disabled" : "") + ">设为当前</button> " +
           '<button class="btn plain" type="button" data-act="edit" data-id="' + c.id + '">编辑</button> ' +
           '<button class="btn plain" type="button" data-act="test" data-id="' + c.id + '">测试</button> ' +
+          '<button class="btn plain" type="button" data-act="share" data-id="' + c.id + '">分享</button> ' +
           '<button class="btn plain" type="button" data-act="del" data-id="' + c.id + '">删除</button></td></tr>';
       }).join("") + "</tbody></table>";
     qsa(box, "button[data-act]").forEach(function (b) {
@@ -4043,6 +4130,7 @@ function viewSettings() {
           setFb(fb, "ok", "已删除配置：" + (c.name || providerName(c.provider)));
         }
         else if (act === "test") { testCfg(c); }
+        else if (act === "share") { showShare([c], c.id); }
       };
     });
   }
@@ -4084,8 +4172,33 @@ function viewSettings() {
       fb.textContent = "已按 Key 格式自动识别渠道：" + providerName(pid) + "（地址/模型已预填，只管保存）";
     }
   });
+  function showShare(list, currentId) {
+    if (!list.length) { setFb(fb, "bad", "暂无配置可分享，先保存一条。"); return; }
+    var link = cfgShareLink(list, currentId), box = el("shareBox");
+    box.hidden = false;
+    box.innerHTML = '<div class="notice"><b>⚠ 链接/二维码里含 API Key</b>，拿到的人就能用你的额度。只发给自己的设备，不要发群聊/朋友圈；导入后新设备地址栏会自动清除 Key。</div>' +
+      '<div class="toolbar" style="align-items:start"><div class="field grow"><label>配置链接（新设备打开即导入）</label>' +
+      '<input type="text" id="shareLink" readonly value="' + esc(link) + '"></div>' +
+      '<button class="btn" type="button" id="shareCopy">复制链接</button>' +
+      '<button class="btn plain" type="button" id="shareClose">关闭</button></div>' +
+      '<p class="meta">或用新设备扫码导入：</p><div id="shareQr"><span class="meta">二维码生成中…</span></div>';
+    box.scrollIntoView();
+    el("shareCopy").onclick = function () {
+      var inp = el("shareLink"); inp.select();
+      function done() { setFb(fb, "ok", "链接已复制，去新设备打开即可导入。"); }
+      if (navigator.clipboard && navigator.clipboard.writeText)
+        navigator.clipboard.writeText(link).then(done, function () { document.execCommand("copy"); done(); });
+      else { document.execCommand("copy"); done(); }
+    };
+    el("shareClose").onclick = function () { box.hidden = true; box.innerHTML = ""; };
+    drawQr(el("shareQr"), link).catch(function (e) {
+      el("shareQr").innerHTML = '<span class="meta">' + esc(e.message) + "</span>";
+    });
+  }
+  el("shareAllBtn").onclick = function () { showShare(st.list, st.currentId); };
   fillForm(null);
   renderList();
+  if (_importMsg) { setFb(fb, _importMsg.ok ? "ok" : "bad", _importMsg.text); _importMsg = ""; }
 }
 
 /* ---------- LLM 调用与校验 ---------- */
@@ -4536,6 +4649,18 @@ function route() {
     location.hash = "#/bank" + (qs.get("m") ? "?m=" + qs.get("m") : ""); return; }
   else if (path === "play" || path === "wrong") { location.hash = "#/bank"; return; }
   else if (path === "ai") viewAI(qs);
+  else if (path === "import") { /* 分享链接导入：先清地址栏 Key，再导入 */
+    var code = qs.get("c") || "";
+    try { history.replaceState(null, "", location.pathname + "#/settings"); } catch (e) { location.hash = "#/settings"; }
+    try {
+      var r = cfgShareImport(code);
+      _importMsg = { ok: true, text: "已导入配置「" + r.name + "」（新增 " + r.added + " 条，共 " + r.total +
+        " 条）并设为当前，地址栏中的 Key 已清除。可点「测试」确认连接。" };
+    } catch (e) {
+      _importMsg = { ok: false, text: "配置链接导入失败：" + e.message + "。请重新生成链接再试。" };
+    }
+    viewSettings();
+  }
   else if (path === "settings") viewSettings();
   else if (path === "help") viewHelp();
   else viewHome();
@@ -4558,6 +4683,7 @@ window.DengmiLearn = {
     markReflected: thinkMarkReflected, wrongAnswer: thinkWrongAnswer,
     answerInfo: thinkAnswerInfo, answerLine: thinkAnswerLineHtml, answerDetail: thinkAnswerDetailHtml,
     callJSON: callLLMJSON },
+  shareCfg: { encode: cfgShareEncode, decode: cfgShareDecode, importPayload: cfgShareImport },
   load: loadLearning, strategy: function () { return learnModel().strategy; }
 };
 var _ft=qs(document, ".footer p"); if(_ft)_ft.innerHTML += " · 版本 v"+VER;
