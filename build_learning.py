@@ -13,7 +13,7 @@ import json, pathlib, re, sys, datetime
 ROOT = pathlib.Path(__file__).parent
 SRC = ROOT / "learn" / "corpus.json"
 OUT = ROOT / "data" / "learning.json"
-VERSION = "2.5.1"
+VERSION = "4.0.0"
 
 PUNCT = r"[\s，。、·・；：！？,.!?;:\"'“”‘’（）()《》〈〉「」『』]"
 
@@ -86,7 +86,12 @@ def main():
         if not explain:
             warned.append(f"{label} 无解析，只能作相似例，无法提供扣合经验")
         seen.add(key)
+        state = it.get("state") or ("approved" if it.get("enabled") is True else "pending")
+        if state not in ("approved", "pending", "disabled", "rejected"):
+            state = "pending"
         items.append({
+            "state": state,
+            "enabled": bool(explain and state == "approved" and it.get("enabled") is not False),
             "id": f"L{len(items) + 1:03d}",
             "face": face,
             "cat": cat,

@@ -39,6 +39,10 @@ const ctx = vm.createContext({ window: windowObj, document, localStorage, locati
   TextDecoder, TextEncoder, Promise, Math, Date, JSON, RegExp });
 vm.runInContext(fs.readFileSync(path.join(ROOT, "data.js"), "utf8"), ctx, { filename: "data.js" });
 vm.runInContext(fs.readFileSync(path.join(ROOT, "coach.js"),"utf8"),ctx,{filename:"coach.js"});
+const html=fs.readFileSync(path.join(ROOT,"index.html"),"utf8");
+for(const [,file] of html.matchAll(/<script src="(core\/[\w-]+\.js)\?/g)) {
+  vm.runInContext(fs.readFileSync(path.join(ROOT,file),"utf8"),ctx,{filename:file});
+}
 vm.runInContext(fs.readFileSync(path.join(ROOT, "app.js"), "utf8"), ctx, { filename: "app.js" });
 const L = ctx.window.DengmiLearn;
 export {ctx, L, getEl, mem, listeners, location, fetchStub};

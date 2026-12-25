@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v2.14.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v3.0.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -64,10 +64,7 @@ function bindEntryPaste(targets, apply) {
 
 function esc(s) { return String(s == null? "": s).replace(/[&<>"']/g, function (c) {
 return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c];});}
-function store(k, v) {
-try { if (v === undefined) { var s = localStorage.getItem(k); return s? JSON.parse(s): null;}
-localStorage.setItem(k, JSON.stringify(v));} catch (e) { return null;}
-}
+
 function methodName(id) { var u = unitById[id]; return u? u.title.replace(/^\d+\./, ""): id;}
 function tags(ids) { return (ids || []).map(function (id) {
 return '<a class="tag" href="#/unit/' + id + '">' + esc(methodName(id)) + "</a>";}).join("");}
@@ -82,7 +79,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "2.14.0";
+var VER = "3.0.0";
 /* 缓存拆版（v2.12.3）：题库分片用数据自己的版本，不随 app 升版失效；
    重建大题库（build_bigdata）时同步升 DATA_VER，重建经验库（build_learning）时升 LEARN_VER */
 var DATA_VER = "2.1.0", LEARN_VER = "2.6.0";
@@ -123,7 +120,7 @@ var SOLVE_FORMAT = '逐段覆盖，未解填空。' +
 var _fetchCache = {}, _bigCache = {}, _hanziMap = null;
 function fetchJSON(path) {
   if (!_fetchCache[path]) {
-    _fetchCache[path] = fetch(path + "?v=" + (path.indexOf("learning.json") >= 0 ? LEARN_VER : DATA_VER)).then(function (res) {
+    _fetchCache[path] = fetch(path + "?v=" + (path.endsWith("learning.json") ? LEARN_VER : path.endsWith("extra.json") ? VER : DATA_VER)).then(function (res) {
       if (!res.ok) throw new Error(path + " 加载失败（HTTP " + res.status + "）");
       return res.json();
     }).catch(function (e) { delete _fetchCache[path]; throw e; });
@@ -160,18 +157,7 @@ function loadHanzi() {
   return _bigCache.hanziObj;
 }
 var STATUS_LABEL = { user_key: "用户给定", inferred: "推断", review: "待核候选" };
-function strokeNeedOf(cat) {
-  var m = String(cat || "").match(/(\d+)\s*笔/);
-  if (m) return +m[1];
-  m = String(cat || "").match(/([一二三四五六七八九十]+)\s*笔/);
-  if (!m) return 0;
-  var num = { "一":1,"二":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9 };
-  var t = m[1];
-  if (t === "十") return 10;
-  if (t.indexOf("十") === 0) return 10 + (num[t[1]] || 0);
-  if (t.indexOf("十") > 0) return (num[t[0]] || 1) * 10 + (num[t[2]] || 0);
-  return num[t] || 0;
-}
+
 function decompParts(decomp) {
   return String(decomp || "").split("").filter(function (c) {
     return "⿰⿱⿲⿳⿴⿵⿶⿷⿸⿹⿺⿻？?".indexOf(c) < 0;
@@ -218,7 +204,14 @@ function signalHits(face, cat, extra) {
 
 /* ================= 自学习内核（v2.6.5）：经验库 / 解析理解 / 策略迭代 =================
    用户为谜题补一条解析，系统就要读懂它、把题与解析存进题库，并在之后的解题里调用。 */
+var Core = window.DengmiCore;
 var LEARN_KEY = "dengmi_learn";
+var Storage = Core.storage({LEARN_KEY});
+var {store,learnLocal} = Storage;
+var {learnItemsOf,learnTokens,buildLearnModel,learnHint} = Core.learner({norm,faceKey,extractSteps,inferMethods,learnModel,hash8});
+var {validateRiddle,validateAnalysis,solveIssues,parseFinal,strokeNeedOf} =
+  Core.validator({Coach,norm,getMap:()=>_hanziMap,normalizeSolve,normReassembly,normalizeReflect});
+var {callLLM,callLLMJSON,llmErrHint} = Core.model({Coach,thinkNote,thinkBegin,thinkFinish,parseFinal,solveIssues});
 var LEARN_STATE = null;      // 学习模型（惰性构建）
 var _learnCorpus = null;     // data/learning.json 中已审核生效的 items
 var _learnPending = 0;       // 待重新审核的内置经验条数（不注入）
@@ -273,25 +266,15 @@ var LEARN_OPS = [
 var LEARN_STEP_OPS = ["去掉", "删去", "减去", "取一半", "各取", "拼成", "合成", "相叠", "叠成",
   "谐作", "谐音", "读作", "变为", "变成", "剩下", "余下", "组合", "加上", "添上", "移入", "省去",
   "去", "取", "加", "拼", "合", "减", "剩", "留", "改", "换", "扣", "拆"];
-/* 线索词统计：双字组全覆盖 + 常见提示字单字，避免长谜面 token 爆炸 */
-var LEARN_CUE_CHARS = "头首初先终末尾边上下左右里外前后中去入加半合拼接见声谐代典形象残缺";
 
 function hash8(s) {
   var h = 5381;
   for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
 }
-function learnLocal() {
-  var st = store(LEARN_KEY);
-  if (!st || typeof st !== "object" || Array.isArray(st)) st = {};
-  if (!Array.isArray(st.items)) st.items = [];
-  if (!Array.isArray(st.log)) st.log = [];
-  if (!Array.isArray(st.reflections)) st.reflections = [];
-  if (typeof st.enabled !== "boolean") st.enabled = true;
-  return st;
-}
+
 function learnSaveLocal(st, metadataOnly) {
-  if (store(LEARN_KEY, st) === null) throw new Error("本机保存失败，请导出备份并检查可用空间。");
+  Storage.save(st);
   cachedReflections=null;
   if (!metadataOnly) LEARN_STATE = null;
 }
@@ -299,10 +282,7 @@ function loadLearning() {
   if (_learnLoading) return _learnLoading;
   _learnLoading = fetchJSON("data/learning.json").then(function (d) {
     var all = (d && d.items) || [];
-    _learnCorpus = all.filter(function (x) {
-      return x && String(x.explain || "").trim() &&
-        (x.state === "approved" || x.enabled === true);
-    });
+    _learnCorpus = all.filter(Storage.approved);
     _learnPending = all.length - _learnCorpus.length;
     LEARN_STATE = null;
     return d;
@@ -455,120 +435,14 @@ function extractSteps(explain) {
   return steps.slice(0, 8);
 }
 /* 把原始条目（经验库 JSON / 页面新增 / 导入）统一成学习条目 */
-function learnItemsOf(arr, origin) {
-  var out = [];
-  (arr || []).forEach(function (raw, i) {
-    if (!raw || typeof raw !== "object") return;
-    var face = String(raw.face || raw.clue || "").replace(/^[「『“"《]+|[」』”"》]+$/g, "").trim();
-    var cat = String(raw.cat || raw.category || raw.target || "").trim();
-    var answer = String(raw.answer || "").trim();
-    if (!norm(face) || !norm(answer)) return;
-    var explain = String(raw.explain || raw.explanation || "").trim();
-    var inf = inferMethods(face, explain, cat, raw.methods || raw.methodChain || raw.methodNames || []);
-    out.push({
-      id: raw.id || (origin + (i + 1)),
-      face: face, cat: cat, answer: answer, explain: explain,
-      methods: inf.ids, methodHow: inf.how,
-      steps: extractSteps(explain),
-      source: String(raw.source || (origin === "mine" ? "我的题库" : "经验库")),
-      at: raw.at || "",
-      note: String(raw.note || ""),
-      origin: origin
-    });
-  });
-  return out;
-}
-function learnTokens(f) {
-  var out = {}, i;
-  for (i = 0; i + 1 < f.length; i++) out[f.slice(i, i + 2)] = 1;
-  for (i = 0; i < f.length; i++) if (LEARN_CUE_CHARS.indexOf(f[i]) >= 0) out[f[i]] = 1;
-  return Object.keys(out).slice(0, 40);
-}
-/* 构建学习模型：条目 + 线索规律（词→方法计数）+ 谜目先验 + 策略版本 */
-function buildLearnModel(corpus, local, enabled) {
-  var items = learnItemsOf(local, "mine").filter(function (x) { return x.explain.trim(); }), seen = {};
-  items.forEach(function (x) { seen[faceKey(x.face, x.cat)] = 1; });
-  learnItemsOf(corpus, "corpus").filter(function (x) { return x.explain.trim(); }).forEach(function (x) {
-    var k = faceKey(x.face, x.cat);
-    if (seen[k]) return;
-    seen[k] = 1;
-    items.push(x);
-  });
-  var byFace = {}, cues = {}, cats = {}, hist = {}, tokens = {};
-  items.forEach(function (it) {
-    it.tokens = learnTokens(norm(it.face));
-    it.tokens.forEach(function (t) { tokens[t] = (tokens[t] || 0) + 1; });
-    var key = faceKey(it.face, it.cat);
-    if (!byFace[key]) byFace[key] = it;
-    var ck = norm(it.cat);
-    if (ck) cats[ck] = cats[ck] || {};
-    it.methods.forEach(function (m) {
-      hist[m] = (hist[m] || 0) + 1;
-      it.tokens.forEach(function (t) {
-        cues[t] = cues[t] || {};
-        cues[t][m] = (cues[t][m] || 0) + 1;
-      });
-      if (ck) cats[ck][m] = (cats[ck][m] || 0) + 1;
-    });
-  });
-  var sig = items.map(function (it) { return norm(it.face) + norm(it.answer) + it.methods.join(""); }).join("|");
-  return {
-    items: items, byFace: byFace, cues: cues, cats: cats, hist: hist, tokens: tokens,
-    enabled: enabled !== false,
-    strategy: "S" + items.length + "." + Object.keys(cues).length + "." + hash8(sig),
-    corpusCount: items.filter(function (x) { return x.origin === "corpus"; }).length,
-    localCount: items.filter(function (x) { return x.origin === "mine"; }).length
-  };
-}
+
 function learnModel() {
   if (LEARN_STATE) return LEARN_STATE;
   var st = learnLocal();
   LEARN_STATE = buildLearnModel(_learnCorpus || [], st.items, st.enabled);
   return LEARN_STATE;
 }
-/* 线索规律加权：谜面词在这条经验里出现 → 该法加分。 */
-function learnHint(face, cat, model, exclude) {
-  model = model || learnModel();
-  var f = norm(face), tokens = learnTokens(f);
-  var boost = {}, why = {}, rules = [], ck = norm(cat || "");
-  if (!f || !model.enabled) return { boost: boost, why: why, rules: rules };
-  /* 留一法：exclude 里出现过的 (词, 方法) 计数要减掉该条自身的贡献，避免自证 */
-  function drop(t, m) {
-    return (exclude && exclude.tokens[t] && exclude.methods.indexOf(m) >= 0) ? 1 : 0;
-  }
-  function histOf(m) {
-    return Math.max(1, (model.hist[m] || 1) - (exclude && exclude.methods.indexOf(m) >= 0 ? 1 : 0));
-  }
-  tokens.forEach(function (t) {
-    var mp = model.cues[t];
-    if (!mp) return;
-    Object.keys(mp).forEach(function (m) {
-      var n = mp[m] - drop(t, m);
-      if (n <= 0) return;
-      var bonus = (n >= 3 ? 2.4 : (n === 2 ? 1.6 : 1)) * (t.length < 2 ? 0.4 : 1); /* 单字线索只作候选 */
-      boost[m] = (boost[m] || 0) + bonus;
-      if (!why[m]) why[m] = [];
-      var text = "经验库：谜面含「" + t + "」时该法出现 " + n + " 次";
-      if (why[m].indexOf(text) < 0) why[m].push(text);
-      if (n >= 2) rules.push({ token: t, method: m, n: n, share: n / histOf(m) });
-    });
-  });
-  Object.keys(boost).forEach(function (m) { boost[m] = Math.min(5, Math.round(boost[m] * 10) / 10); });
-  var cp = model.cats[ck];
-  if (cp) Object.keys(cp).forEach(function (m) {
-    /* 谜目先验同样做留一：同一谜目的测试题不能给自己加分 */
-    var n = cp[m] - (exclude && exclude.cat === ck && exclude.methods.indexOf(m) >= 0 ? 1 : 0);
-    if (n >= 2) {
-      boost[m] = Math.min(6, (boost[m] || 0) + 1.2);
-      if (!why[m]) why[m] = [];
-      var text2 = "经验库：谜目「" + cat + "」累计 " + n + " 例用此法";
-      if (why[m].indexOf(text2) < 0) why[m].push(text2);
-      rules.push({ token: cat, method: m, n: n, cat: true, share: n / histOf(m) });
-    }
-  });
-  rules.sort(function (a, b) { return b.n - a.n; });
-  return { boost: boost, why: why, rules: rules.slice(0, 12) };
-}
+
 /* 入库校验：新谜题/纠错条目在存之前先查硬规则 */
 function validateLearnEntry(it) {
   var errors = [], warnings = [];
@@ -2384,6 +2258,17 @@ el("followSave").onclick = function () { saveCurToBank(el("followFb")); };
 })
 .catch(function (err) {
 if (cancel.signal.aborted) { out.innerHTML='<div class="notice">作答已停止。</div>'; return; }
+if (err.code==="EMPTY_CONTENT" || err.code==="OUTPUT_LIMIT") {
+  var exact=learnModel().enabled ? learnModel().items.filter(function(item){
+    return item.origin==="mine" && faceKey(item.face,item.cat)===faceKey(p.face,p.cat) && item.answer;
+  }) : [];
+  out.innerHTML='<div class="notice">'+esc(err.message)+'。'+esc(llmErrHint(err,cfg))+'</div>' +
+    exact.map(function(item){
+      return '<div class="riddlebox"><b>我的题库 · 同面同目记录（非本次 AI 作答）</b><p>谜底：'+
+        esc(item.answer)+'</p><p>'+esc(item.explain || "暂无已存解析")+'</p></div>';
+    }).join("");
+  return;
+}
 out.innerHTML = '<div class="notice">作答失败：' + esc(err.message) + "。" + esc(llmErrHint(err, cfg)) +
 ' 站内检索结果仍可参考；可检查 <a href="#/settings">模型设置</a> 后重试。</div>';
 })
@@ -4023,87 +3908,9 @@ function usedRules(r, records) {
     return Array.isArray(r.usedIds) && r.usedIds.includes(id);
   });
 }
-function solveIssues(r,p) {
-  return validateRiddle({face:p.face,answer:r.answer,category:p.cat}).concat(validateAnalysis(p.face,p.cat,r));
-}
+
 function resultTitle(r) {
   return r.decision==="unresolved"?"未解":(r.decision==="tentative"?"暂猜：":"推断：")+esc(r.answer);
-}
-function parseFinal(text, opts) {
-  var obj=Coach.parse(text);
-  if (!obj) return null;
-  if (!opts.requireSteps) {
-    if (opts.think && opts.think.kind==="二次反思") {
-      var ref=normalizeReflect(obj);
-      if (!ref.rule && !ref.strategy && !ref.keyInsight) return null;
-    }
-    return obj;
-  }
-  if (typeof obj.answer!=="string") return null;
-  var r=normalizeSolve(obj);
-  r.answer=r.answer.trim();
-  r.methods=[].concat(r.methods || r.methodChain || []).filter(x=>typeof x==="string");
-  r.reassembly=normReassembly(r);
-  delete r.answerOrigin;
-  delete r.state;
-  return Coach.assess(r,opts,solveIssues(r,opts));
-}
-// A retry is another attempt at the whole puzzle. Never splice proofs across answers.
-async function callLLMJSON(cfg, messages, maxTokens, onDelta, opts) {
-  opts=opts || {};
-  var ctx=opts.think ? thinkBegin(cfg,messages,opts.think) : null;
-  if(ctx) ctx.requestCount=0;
-  var budget={left:opts.requireSteps && opts.budget!==3 ? 1 : 3};
-  cfg=Object.assign({},cfg,{_thinkCtx:ctx,_budget:budget,_signal:opts.signal});
-  var best=null, next=messages;
-  try {
-    for (var n=0;n<3 && budget.left>0;n++) {
-      if (opts.signal?.aborted) throw new Error("已取消");
-      var txt=await callLLM(cfg,next,maxTokens,onDelta);
-      if (opts.signal?.aborted) throw new Error("已取消");
-      var r=parseFinal(txt,opts);
-      if (r && (!opts.requireSteps || r.decision==="proposed")) { best=r; break; }
-      if (r && (!best || r.decision==="tentative")) best=r;
-      var gap=r ? solveIssues(r,opts).join("；") || "有缺口或矛盾" : "缺有效 JSON 正文";
-      if (!r && n>=1) break;
-      if(!opts.requireSteps) {
-        next=messages.concat([{role:"user",content:"请按原任务要求重发一个完整 JSON 对象。"}]);
-        continue;
-      }
-      next=messages.concat([{role:"user",content:"重新独立作答。上次问题："+gap.slice(0,160)+
-        "。换一种断句、取舍或字形布局；允许改底或未解。只输出要求的完整 JSON。"}]);
-    }
-    if (!best) throw new Error("未取得符合格式的最终 JSON，请检查模型输出或选择深度复核。");
-    var log=thinkFinish(ctx,best,null);
-    if (log) Object.defineProperty(best,"_attemptId",{value:log.id});
-    return best;
-  } catch (e) {
-    if (opts.signal?.aborted) throw new Error("已取消");
-    thinkFinish(ctx,null,e);
-    throw e;
-  }
-}
-function llmErrHint(err, cfg) {
-  var m = String((err && err.message) || err || "");
-  if (/Failed to fetch|NetworkError|Load failed|network/i.test(m))
-    return cfg.mode === "direct"
-      ? "浏览器直连被跨域（CORS）拦截或网络不通。把调用模式改成「代理」再试（移动云等多数接口必须走代理）。"
-      : "经本站代理仍连不上：检查网络，或接口地址是否可达。";
-  if (/资源不存在|404|not found|no such/i.test(m))
-    return "接口路径不存在：检查 Base URL 是否完整（常见是少了 /v1，如移动云应为 https://ai.yun.139.com/api/llm/102001/v1），且不要把 /chat/completions 也填进去。";
-  if (/无效的?\s*ApiKey|invalid.*(api.?key|key|token)|unauthorized|401|403|鉴权|认证失败/i.test(m))
-    return "Key 无效或无权限：核对 API Key 是否填对、是否已开通该模型、是否过期。";
-  if (/model.*(not|不存在|invalid)|模型.*(不存在|无效|未开通)|does not exist/i.test(m))
-    return "模型名不存在或未开通：核对模型名拼写（如 huoshan_glm_5_3），或在服务商控制台确认已开通。";
-  if (/429|quota|余额|insufficient|rate limit|限流/i.test(m))
-    return "额度不足或被限流：查余额/免费额度，或稍后再试。";
-  if (/502|503|bad gateway|service unavailable/i.test(m))
-    return "上游接口故障（502/503）：多为模型服务商网关超时或临时故障，不是本站问题。稍后重试；反复出现请换快模型或备用配置。";
-  if (/超时|timed?\s*out|AbortError|504/i.test(m))
-    return "模型响应超时：推理型模型（如 huoshan_glm_5_3）思考久、首字慢。已改流式输出边生成边显示；仍超时请重试，或换快模型（如 deepseek 系列）/在设置里多存一条备用配置切换。";
-  if (/响应不是 JSON/.test(m))
-    return "接口返回的不是 JSON：Base URL 可能填错（应填到 /chat/completions 之前那一段），或上游网关返回了错误页。";
-  return "检查 Base URL、模型名、Key 与余额后重试。";
 }
 
 function viewSettings() {
@@ -4311,253 +4118,7 @@ function streamRender(id) {
     elm.scrollTop = elm.scrollHeight;
   };
 }
-/* LLM 调用：传 onDelta 时优先流式（边生成边渲染，推理模型不再整段干等）； */
-function llmSnippet(t) { return String(t || "").replace(/\s+/g, " ").trim().slice(0, 200); }
-/* content 可能是字符串或分段数组；推理模型 content 常为空、文本只在 reasoning(_content) */
-function llmText(v) {
-  if (!v) return "";
-  if (typeof v === "string") return v;
-  if (Array.isArray(v)) return v.map(function (x) {
-    return typeof x === "string" ? x : (x && (x.text || x.content) || "");
-  }).join("");
-  return "";
-}
-function llmReasoning(o) { return o ? llmText(o.reasoning_content || o.reasoning) : ""; }
-function callLLMOnce(cfg, messages, maxTokens, onDelta) {
-  cfg._recovered = false;
-  /* OpenRouter 推理模型思考占额度：抑制思考强度且不回传思考，防 max_tokens 被思考耗尽写不到 JSON。 */
-  var useReasoning = !_paramBadReasoning[cfg.baseUrl + "|" + cfg.model] && (cfg.provider === "openrouter" || /openrouter\.ai/i.test(cfg.baseUrl || "") || /qwen|glm|deepseek-r1|reason|think/i.test(cfg.model || ""));
-  var attemptStart = 0;
-  function attempt(stream, withReasoning, exempt, tokens) {
-    if (cfg._signal?.aborted) throw new Error("已取消");
-    if (cfg._budget && !exempt) {
-      if (!cfg._budget.left) throw new Error("已达本轮请求上限。");
-      cfg._budget.left--;
-    }
-    if(cfg._thinkCtx) cfg._thinkCtx.requestCount++;
-    attemptStart = Date.now();
-    var url, payload;
-    if (cfg.mode === "proxy") {
-      url = "/api/llm";
-      payload = { baseUrl: cfg.baseUrl, model: cfg.model, key: cfg.key,
-                  messages: messages, temperature: 0.25, max_tokens: tokens || maxTokens || 600, stream: !!stream };
-    } else {
-      url = cfg.baseUrl + "/chat/completions";
-      payload = { model: cfg.model, messages: messages, temperature: 0.25,
-                  max_tokens: tokens || maxTokens || 600, stream: !!stream };
-    }
-    if (withReasoning) { payload.reasoning = { effort: "low", exclude: true }; payload.enable_thinking = false; }
-    var ctrl = ("AbortController" in window) ? new AbortController() : null;
-    if(ctrl && cfg._signal) cfg._signal.addEventListener("abort",()=>ctrl.abort(),{once:true});
-    var idleMs = stream ? 90000 : 150000, timer = null;
-    function arm(stop) {
-      if (!ctrl) return;
-      clearTimeout(timer);
-      if (!stop) timer = setTimeout(function () { ctrl.abort(); }, idleMs);
-    }
-    arm();
-    return fetch(url, {
-      method: "POST",
-      headers: cfg.mode==="proxy" ? {"Content-Type":"application/json"} : { "Content-Type": "application/json", "Authorization": "Bearer " + cfg.key },
-      body: JSON.stringify(payload),
-      signal: ctrl ? ctrl.signal : undefined
-    }).then(function (res) {
-      var ct = ((res.headers && res.headers.get("Content-Type")) || "").toLowerCase();
-      if (stream && res.ok && res.body && res.body.getReader && ct.indexOf("text/event-stream") >= 0)
-        return readSSE(res, arm, onDelta);
-      return res.text().then(function (txt) {
-        clearTimeout(timer);
-        var j; try { j = JSON.parse(txt); }
-        catch (e) {
-          throw new Error("响应不是 JSON（HTTP " + res.status + "）" +
-            (llmSnippet(txt) ? "：" + llmSnippet(txt) : ""));
-        }
-        if (!res.ok) {
-          var em = (j.error && (j.error.message || j.error)) || j.message || ("HTTP " + res.status);
-          if (typeof em !== "string") em = JSON.stringify(em);
-          var _e = new Error(em + "（HTTP " + res.status + "）"); _e.status = res.status;
-          var _ra = res.headers && res.headers.get("Retry-After");
-          if (_ra) _e.retryAfter = parseFloat(_ra) || 0;
-          throw _e;
-        }
-        var msg = j.choices && j.choices[0] && j.choices[0].message;
-        var content = llmText(msg && msg.content);
-        var reasoning = llmReasoning(msg);
-        thinkNote(cfg._thinkCtx, cfg, messages, content, reasoning, Date.now() - attemptStart, "非流式");
-        if (!content) { var _ee=new Error("模型没有返回最终正文（思考占满输出额度）"); _ee.code="EMPTY_CONTENT"; throw _ee; }
-        if (onDelta) onDelta(content, reasoning);
-        if (j.choices[0].finish_reason === "length") content += "\n[[FINISH_LENGTH]]";
-        return content;
-      });
-    }, function (err) {
-      clearTimeout(timer);
-      if (err && err.name === "AbortError")
-        throw new Error("请求超时：模型长时间无响应（HTTP 504）");
-      throw err;
-    });
-  }
-  function readSSE(res, arm, onDelta) {
-    var reader = res.body.getReader(), dec = new TextDecoder();
-    var buf = "", content = "", reasoning = "", sawData = false, finishReason = "";
-    function handleLine(line) {
-      line = line.trim();
-      if (line.indexOf("data:") !== 0) return;
-      var data = line.slice(5).trim();
-      if (!data || data === "[DONE]") return;
-      var j; try { j = JSON.parse(data); } catch (e) { return; }
-      if (j.error) throw new Error(((j.error.message || j.error) + "") + "（流式中途报错）");
-      var ch = j.choices && j.choices[0];
-      if (ch && ch.finish_reason) finishReason = ch.finish_reason;
-      var d = ch && (ch.delta || ch.message || (ch.text ? { content: ch.text } : null));
-      if (!d) return;
-      sawData = true;
-      var rd = llmReasoning(d), cd = llmText(d.content);
-      if (rd) reasoning += rd;
-      if (cd) content += cd;
-      if (onDelta && (cd || rd)) onDelta(content, reasoning);
-    }
-    function pump() {
-      return reader.read().then(function (r) {
-        if (r.done) {
-          arm(true);
-          if (buf) buf.split("\n").forEach(handleLine);
-          thinkNote(cfg._thinkCtx, cfg, messages, content, reasoning, Date.now() - attemptStart, "流式");
 
-          if (!content) { var _se=new Error(sawData
-            ? "模型未返回内容（流式只有空分片" + (reasoning ? "，思考 " + reasoning.length + " 字占满额度" : "") + "）"
-            : "模型未返回内容（流式无数据）"); _se.code="EMPTY_CONTENT"; throw _se; }
-          if (finishReason === "length") content += "\n[[FINISH_LENGTH]]";
-          return content;
-        }
-        arm();
-        buf += dec.decode(r.value, { stream: true });
-        var lines = buf.split("\n");
-        buf = lines.pop();
-        lines.forEach(handleLine);
-        return pump();
-      }, function (err) {
-        arm(true);
-        if (err && err.name === "AbortError")
-          throw new Error("请求超时：模型长时间无新输出（HTTP 504）" +
-            (content ? "，已收到部分内容" : ""));
-        throw err;
-      });
-    }
-    return pump();
-  }
-  function tryAttempt(stream) {
-    return attempt(stream, useReasoning).catch(function (err) {
-      /* 上游不认识 reasoning 参数：去掉后重试一次 */
-      if ((!cfg._budget || cfg._budget.left) && useReasoning && !got && /reasoning|enable_thinking|unknown.*(parameter|field)|unrecognized|unsupported|invalid/i.test(String((err && err.message) || err))) {
-        _paramBadReasoning[cfg.baseUrl + "|" + cfg.model] = 1; /* 记住不兼容，下次不再发送 */
-        return attempt(stream, false);
-      }
-      throw err;
-    });
-  }
-  var got = false, gotContent = false, userOnDelta = onDelta;
-  if (onDelta) onDelta = function (c, r) { if (c || r) got = true; if (c) gotContent = true; userOnDelta(c, r); };
-  /* 正文为空（思考占满额度）：豁免预算、加大额度流式重试一次，不算作答次数 */
-  function recover(err) {
-    if (cfg._signal?.aborted || gotContent || err.code !== "EMPTY_CONTENT" || cfg._recovered) throw err;
-    cfg._recovered = true;
-    var big = Math.min(16000, Math.max(8000, (maxTokens || 600) * 2));
-    return attempt(true, useReasoning, true, big);
-  }
-  if (!onDelta) return tryAttempt(false).catch(recover);
-  return tryAttempt(true).catch(function (err) {
-    if (err.code === "EMPTY_CONTENT") return recover(err);
-    /* 已出字后失败不回退（避免重复计费/重复输出）；出字前失败回退非流式 */
-    if (cfg._signal?.aborted || got || (cfg._budget && !cfg._budget.left) || (err.status && err.status!==400)) throw err;
-    return tryAttempt(false);
-  });
-}
-
-/* ===== 统一模型调用层 v2.6.5（借鉴 WeduBoard MODEL-CALLS）=====
-   串行队列+最小间隔防批量限流；429/5xx/超时指数退避重试并遵守 Retry-After； */
-var _llmQueue = Promise.resolve(), _llmLastAt = 0, _paramBadReasoning = {};
-function _sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
-function _isRetryable(e){var m=String((e&&e.message)||e);return (e&&[408,425,429,499,500,502,503,504].indexOf(e.status)>=0)||/429|502|503|504|超时|timed?\s*out|rate limit|限流|Failed to fetch|NetworkError/i.test(m);}
-
-function callLLM(cfg, messages, maxTokens, onDelta){
-  var run=function(){return _callLLMInner(cfg,messages,maxTokens,onDelta);};
-  var p=_llmQueue.then(run,run);
-  _llmQueue=p.then(function(){},function(){});
-  return p;
-}
-function _callLLMInner(cfg,messages,maxTokens,onDelta){
-  var gap=Math.max(0,3000-(Date.now()-_llmLastAt));
-  return _sleep(gap).then(function(){
-    _llmLastAt=Date.now();
-    var attemptNo=0;
-    function go(){
-      attemptNo++;
-      return callLLMOnce(cfg,messages,maxTokens,onDelta).then(function(txt){
-        if(/\[\[FINISH_LENGTH\]\]/.test(txt||"")){
-          var clean=String(txt).replace("[[FINISH_LENGTH]]","");
-          if(attemptNo<2 && (maxTokens||600)<16000)
-            return _sleep(800).then(function(){maxTokens=Math.min(16000,(maxTokens||600)*2);cfg._recovered=false;if(cfg._budget)cfg._budget.left++;return go();});
-          return clean;
-        }
-        if(!String(txt||"").trim() && attemptNo<2) return _sleep(1000).then(go);
-        return txt;
-      }).catch(function(err){
-        if (cfg._signal?.aborted || (cfg._budget && !cfg._budget.left)) throw err;
-        if(_isRetryable(err)&&attemptNo<3){
-          var wait=(err&&err.retryAfter)?Math.min(60000,err.retryAfter*1000):Math.min(30000,2000*Math.pow(2,attemptNo-1))+Math.random()*1000;
-          if(onDelta)onDelta("（上游限流/故障，"+Math.round(wait/1000)+" 秒后自动重试第 "+attemptNo+" 次…）","");
-          return _sleep(wait).then(go);
-        }
-        throw err;
-      });
-    }
-    return go();
-  });
-}
-
-function validateRiddle(r) {
-  var errs = [];
-  if (!r.face || !r.answer) errs.push("谜面或谜底为空");
-  var faceSet = {}, i, ch;
-  for (i = 0; i < (r.face || "").length; i++) faceSet[r.face[i]] = 1;
-  for (i = 0; i < (r.answer || "").length; i++) { ch = r.answer[i]; if (faceSet[ch]) errs.push("面底相犯：底含面中字「" + ch + "」"); }
-  var expectedLength=Coach.lengthOf(r.category);
-  if(expectedLength && Array.from(norm(r.answer)).length!==expectedLength) errs.push("谜目要求 "+expectedLength+" 字");
-  var need = strokeNeedOf(r.category || "");
-  if (need && !_hanziMap) errs.push("笔画未核：汉字库未加载");
-  if (need && _hanziMap && Array.from(norm(r.answer)).length === 1) {
-    var hit = _hanziMap[norm(r.answer)];
-    if (hit && hit[4] && hit[4] !== need) errs.push("笔画不符：谜目要求 " + need + " 笔，谜底「" + norm(r.answer) + "」为 " + hit[4] + " 画");
-    if (!hit || !hit[4]) errs.push("笔画未核：谜底字不在汉字库，无法核对 " + need + " 笔要求");
-  }
-  return errs;
-}
-
-/* 解析校验（u44–u46 错误分类）：逐段映射完整性 / 操作词覆盖 / 整句联想报警 */
-function validateAnalysis(face, cat, r) {
-  var errs = [];
-  var steps = Array.isArray(r.steps) ? r.steps : [];
-  if (!steps.length) errs.push("无逐段扣合 steps，疑整句联想定案（u44）");
-  var covered = steps.map(function (st) { return norm(st.segment || ""); }).join("");
-  var f = norm(face);
-  var missing = Coach.missing(f,covered);
-  if (steps.length && missing.length)
-    errs.push("谜面字未逐段映射（抛荒）：" + missing.join("、"));
-  var ops = ["头", "会", "合", "去", "入"];
-  var stepText = steps.map(function (st) {
-    return (st.operation || "") + (st.detail || "");
-  }).join("");
-  var opMissing = ops.filter(function (w) {
-    return f.indexOf(w) >= 0 && stepText.indexOf(w) < 0;
-  });
-  if (steps.length && opMissing.length)
-    errs.push("操作词未交代操作含义：" + opMissing.join("、") + "（u45）");
-  if (!r.reassembly) errs.push("缺重组验证（部件如何拼回谜底）");
-  var val = r.validation || {};
-  if (val["面底不犯"] === false || val["双向覆盖"] === false || val["唯一性"] === false)
-    errs.push("模型自报校验未全过（面底不犯/双向覆盖/唯一性）");
-  return errs;
-}
 
 /* ---------- AI 出谜（辅助） ---------- */
 function viewAI(qs) {

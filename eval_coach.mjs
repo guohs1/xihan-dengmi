@@ -33,7 +33,7 @@ assert.equal(rejected.answerOrigin,undefined);
 assert.equal(req.length,1);
 replies=['缺货不是医疗用语'];
 await assert.rejects(ask(),/JSON/);
-/* v2.12.2: empty content triggers one exempt recovery with larger max_tokens */
+// Empty content may switch to non-stream once.
 replies=[Response.json({choices:[{message:{content:'',reasoning_content:JSON.stringify(correct)}}]}),correct];
 assert.equal((await ask()).answer,'黄体');
 replies=[Response.json({choices:[{message:{content:'',reasoning_content:'x'}}]}),Response.json({choices:[{message:{content:'',reasoning_content:'x'}}]})];
@@ -144,3 +144,70 @@ assert.ok(!r.ctx(...next).includes(review.saved.rule));
 assert.ok(L.think.recordMD(L.think.load().find(x=>x.id===attempt.id)).includes('模型按正解反推'));
 assert.ok(!L.local().items.some(x=>x.explain===derived));
 console.log('OK: solve form, material hints, user confirmation, pending reflection and provenance.');
+
+// Regression: a compatibility gateway sends an empty delta plus a final message.
+const frames=(...events)=>new Response(events.map(e=>"data: "+JSON.stringify(e)+"\r\n\r\n").join("")+"data: [DONE]\r\n\r\n",
+  {headers:{"Content-Type":"text/event-stream"}});
+const empty=()=>frames({choices:[{delta:{role:"assistant"}}]}, {choices:[{delta:{},finish_reason:"stop"}]});
+let beforeStream=req.length;
+replies=[frames({choices:[{delta:{},message:{content:JSON.stringify(correct)}}]})];
+assert.equal((await stream()).answer,"黄体");
+assert.equal(req.length-beforeStream,1);
+replies=[frames({choices:[{delta:{content:JSON.stringify(correct)}}]},
+  {choices:[{delta:{},message:{content:JSON.stringify(correct)},finish_reason:"stop"}]})];
+assert.equal((await stream()).answer,"黄体");
+replies=[empty(),correct];
+assert.equal((await stream()).answer,"黄体");
+assert.deepEqual(req.slice(-2).map(x=>x.stream),[true,false]);
+assert.equal(req.at(-1).max_tokens,3000);
+replies=[sse({content:"   ",reasoning_content:JSON.stringify(bad)}),correct];
+assert.equal((await stream()).answer,"黄体");
+replies=[frames({choices:[{delta:{reasoning_content:"x"},finish_reason:"length"}]}),correct];
+assert.equal((await stream()).answer,"黄体");
+assert.ok(req.at(-1).max_tokens>3000);
+assert.equal(req.at(-1).stream,false);
+replies=[frames({choices:[{delta:{},finish_reason:"content_filter"}]})];
+await assert.rejects(stream(),/过滤/);
+assert.equal(replies.length,0);
+replies=[empty(),Response.json({choices:[{message:{content:"",reasoning_content:JSON.stringify(correct)}}]})];
+await assert.rejects(stream(),/未返回.*正文/);
+assert.equal(L.think.load()[0].requestCount,2);
+const proxyCfg={...cfg,mode:"proxy",model:"deepseek-v4.1-flash-1214"};
+replies=[empty(),correct];
+assert.equal((await L.think.callJSON(proxyCfg,[],8000,()=>{},opts)).answer,"黄体");
+assert.deepEqual(req.slice(-2).map(x=>x.stream),[true,false]);
+assert.equal(req.at(-1).model,proxyCfg.model);
+replies=[bad,empty(),correct];
+assert.equal((await L.think.callJSON(proxyCfg,[],8000,()=>{},{...opts,budget:3})).answer,"黄体");
+assert.equal(L.think.load()[0].requestCount,3);
+console.log("OK: empty SSE, mixed message/delta, snapshot, reasoning isolation, filter, direct/proxy and budget.");
+
+const savedCount=L.local().items.length, failuresBefore=req.length;
+replies=[empty(),Response.json({choices:[{message:{content:null}}]})];
+getEl('deepSolve').checked=false;
+getEl('aiSolveBtn').onclick();
+await waitFor(()=>!getEl('aiSolveBtn').disabled);
+assert.match(getEl('aiSolveOut').innerHTML,/我的题库 · 同面同目记录.*黄体/s);
+assert.doesNotMatch(getEl('aiSolveOut').innerHTML,/检查 Base URL|id="verdictOk"/);
+assert.equal(req.length-failuresBefore,2);
+assert.equal(L.local().items.length,savedCount);
+const swOff=L.local();
+swOff.enabled=false;
+L.save(swOff);
+replies=[empty(),empty()];
+getEl('aiSolveBtn').onclick();
+await waitFor(()=>!getEl('aiSolveBtn').disabled);
+assert.doesNotMatch(getEl('aiSolveOut').innerHTML,/同面同目记录|黄体/);
+const asEvent=JSON.stringify({choices:[{delta:{content:JSON.stringify(correct)}}]});
+const bytes=new TextEncoder().encode('data: '+asEvent);
+replies=[new Response(new ReadableStream({start(ctrl){
+  for(const b of bytes) ctrl.enqueue(Uint8Array.of(b));
+  ctrl.close();
+}}),{headers:{"Content-Type":"text/event-stream"}})];
+assert.equal((await stream()).answer,"黄体");
+const initial=req.length;
+replies=[frames({choices:[{delta:{content:"{"},finish_reason:"length"}]}),correct];
+assert.equal((await stream()).answer,'黄体');
+assert.equal(req.length-initial,2);
+assert.equal(req.at(-1).stream,false);
+console.log('OK: personal record fallback, learning off, split UTF-8, partial-length recovery.');
