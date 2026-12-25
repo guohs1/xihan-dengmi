@@ -1,4 +1,6 @@
-# 溪寒灯谜 v4.0.1
+# 溪寒灯谜 v4.0.2
+
+自动和字形模式在首轮输出截断或正文为空时，把剩余的一次请求用于辅助复核。首轮仍独立解题，复核不使用模型的中间思考片段。已学答案仅供核对。
 
 [打开网站](https://dengmi.xihan.codes/) · [升级前的 v2.14.0](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-v4-0739691)
 
