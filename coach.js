@@ -17,7 +17,7 @@ function features(face, hint) {
   const s = clean(face), tags = [];
   if (/离合|增损|拆字/.test(hint)) tags.push("离合");
   if (/[去无没不脱除失弃少缺落]/.test(s)) tags.push("减损");
-  if (/[首初先始前头尾末终后]/.test(s)) tags.push("取位");
+  if (/[首初先始前尾末终后]/.test(s) || /(?:字头|头字|开头|头上|上头|下头|村头|街头|苗头|捕头|头尾)/.test(s)) tags.push("取位"); /* 头单字不无条件触发取首笔 */
   if (/[脱去除无落失].{1,6}[头首始末尾终]/u.test(s)) tags.push("范围");
   if (/(.)不\1/u.test(s)) tags.push("反复");
   if (/(?:没|无|去|除)(.).{0,16}\1/u.test(s)) tags.push("跨字");
@@ -98,8 +98,35 @@ function assess(r, p, issues) {
 const shapes = {
   子:["了","一"],本:["木","一"],黄:["共","由"],休:["亻","木"],体:["亻","本"],
   柚:["木","由"],供:["亻","共"],明:["日","月"],林:["木","木"],信:["亻","言"],
-  位:["亻","立"],音:["立","日"],相:["木","目"],杏:["木","口"],李:["木","子"]
+  位:["亻","立"],音:["立","日"],相:["木","目"],杏:["木","口"],李:["木","子"],
+  码:["石","马"],问:["门","口"],闲:["门","木"],困:["囗","木"],回:["囗","口"],
+  重:["千","里"],寻:["彐","寸"],韭:["非","一"],告:["牛","口"],吵:["口","少"],
+  听:["口","斤"],清:["氵","青"],晴:["日","青"],江:["氵","工"],河:["氵","可"],
+  湖:["氵","胡"],想:["相","心"],情:["忄","青"],快:["忄","夬"],怕:["忄","白"],
+  打:["扌","丁"],把:["扌","巴"],话:["讠","舌"],说:["讠","兑"],钱:["钅","戋"],
+  饭:["饣","反"],狗:["犭","句"],神:["礻","申"],被:["衤","皮"],秋:["禾","火"],
+  灯:["火","丁"],刀:["丿","𠂉"],分:["八","刀"],公:["八","厶"],孙:["子","小"]
 };
+/* 部件变形：只在偏旁位置语境成立，不因单字出现无条件推荐 */
+const DEFORM = {心:"忄（左偏旁）",水:"氵（左偏旁）",人:"亻（左偏旁）",手:"扌（左偏旁）",
+  言:"讠（左偏旁）",金:"钅（左偏旁）",食:"饣（左偏旁）",犬:"犭（左偏旁）",示:"礻（左偏旁）",
+  衣:"衤（左偏旁）",火:"灬（底）/火旁（左）",刀:"刂（右偏旁）",邑:"阝（右偏旁）",阜:"阝（左偏旁）"};
+/* 嵌入/包含：外框中嵌内件，共笔借笔须另行说明 */
+const EMBED = {黄:["共","由"],问:["门","口"],闲:["门","木"],困:["囗","木"],回:["囗","口"],
+  国:["囗","玉"],园:["囗","元"],因:["囗","大"],日:["口","一"]};
+/* 多音字常用表（手工维护；全量多音数据源缺失，见 HANZI-DB.md） */
+const POLY = {行:"xíng/háng",长:"cháng/zhǎng",乐:"lè/yuè",重:"zhòng/chóng",还:"hái/huán",
+  都:"dōu/dū",为:"wéi/wèi",发:"fā/fà",干:"gān/gàn",中:"zhōng/zhòng",相:"xiāng/xiàng",
+  着:"zhe/zháo/zhuó",得:"dé/de/děi",空:"kōng/kòng",少:"shǎo/shào",好:"hǎo/hào",
+  教:"jiāo/jiào",觉:"jué/jiào",调:"tiáo/diào",解:"jiě/jiè/xiè",系:"xì/jì",
+  薄:"báo/bó",泊:"bó/pō",盛:"shèng/chéng",藏:"cáng/zàng",参:"cān/shēn/cēn",
+  差:"chā/chà/chāi/cī",单:"dān/shàn/chán",曾:"céng/zēng",供:"gōng/gòng",挑:"tiāo/tiǎo",
+  塞:"sāi/sài/sè",铺:"pū/pù",散:"sàn/sǎn",处:"chǔ/chù",分:"fēn/fèn",当:"dāng/dàng",
+  应:"yīng/yìng",难:"nán/nàn",弹:"tán/dàn",看:"kàn/kān",量:"liáng/liàng",兴:"xīng/xìng",
+  折:"zhé/shé",划:"huá/huà",圈:"quān/juàn",扇:"shàn/shān",模:"mó/mú",宿:"sù/xiǔ",
+  脉:"mài/mò",佛:"fó/fú",仔:"zǐ/zǎi",载:"zài/zǎi",转:"zhuǎn/zhuàn",坊:"fāng/fáng",
+  壳:"ké/qiào",仇:"chóu/qiú",劲:"jìn/jìng",泊2:"",朝:"cháo/zhāo",薄2:""};
+delete POLY["泊2"]; delete POLY["薄2"];
 function split(c,map) {
   if (shapes[c]) return shapes[c];
   const ids = map && map[c] && map[c][2];
@@ -155,6 +182,67 @@ function lookup(plan,words,map) {
   const pools=new Set(forms(plan.left,map,1).map(key));
   return words.slice(0,300).filter(w=>chars(w).length===2 && forms(w,map).some(r=>pools.has(key(r))));
 }
+function idsParts(c,map){
+  const ids = map && map[c] && map[c][2];
+  if(!ids) return [];
+  return Array.from(ids).filter(x=>!"⿰⿱⿲⿳⿴⿵⿶⿷⿸⿹⿺⿻？?".includes(x));
+}
+function subtract(c,part,map){
+  const pair = split(c,map);
+  if(pair.length===2 && pair.includes(part)) return pair[0]===part?pair[1]:pair[0];
+  const parts = idsParts(c,map);
+  if(parts.length===2 && parts.includes(part)) return parts[0]===part?parts[1]:parts[0];
+  return "";
+}
+let _combineCache = new WeakMap();
+function combineIndex(map){
+  if(!map) return {};
+  if(_combineCache.has(map)) return _combineCache.get(map);
+  const idx = {};
+  for(const c in shapes) idx[key(shapes[c])] = c;
+  for(const c in EMBED) idx[key(EMBED[c])] = c;
+  for(const c in map){
+    const pair = split(c,map);
+    if(pair.length===2 && !idx[key(pair)]) idx[key(pair)] = c;
+  }
+  _combineCache.set(map,idx);
+  return idx;
+}
+function combine(a,b,map){
+  const idx = combineIndex(map);
+  return idx[key([a,b])] || "";
+}
+function contains(c,part,map){
+  return split(c,map).includes(part) || idsParts(c,map).includes(part) ||
+    (EMBED[c]||[]).includes(part);
+}
+/* 程序直接计算字形增损/嵌入/跨字组合，只输出结果行，不整段发模型 */
+function hanziCalc(p,map){
+  if(!map) return "";
+  const a = [...new Set(chars(p.face))], lines = [], pool = [];
+  for(const c of a){
+    const pair = split(c,map);
+    if(pair.length===2){
+      lines.push(c+"−"+pair[0]+"="+pair[1]+"；"+c+"−"+pair[1]+"="+pair[0]);
+      pool.push(pair[0],pair[1]);
+    }
+    if(EMBED[c]) lines.push(EMBED[c][0]+"中嵌"+EMBED[c][1]+"="+c);
+    if(POLY[c]) lines.push(c+"多音"+POLY[c]);
+    pool.push(c);
+  }
+  const seen = new Set(), combos = [];
+  const uniq = [...new Set(pool)];
+  for(let i=0;i<uniq.length;i++) for(let j=0;j<uniq.length;j++){
+    if(i===j) continue;
+    const r = combine(uniq[i],uniq[j],map);
+    if(r && !a.includes(r) && !seen.has(r)){
+      seen.add(r);
+      const emb = EMBED[r] && EMBED[r].includes(uniq[i]) && EMBED[r].includes(uniq[j]);
+      combos.push(emb ? EMBED[r][0]+"中嵌"+EMBED[r][1]+"="+r : uniq[i]+"+"+uniq[j]+"="+r);
+    }
+  }
+  return lines.slice(0,5).concat(combos.length?["跨字组合候选："+combos.slice(0,8).join("；")]:[]).join("\n");
+}
 function hints(p,map,items) {
   if (!/离合|拆字|增损/.test(p.hint)) return "";
   const rows=plans(p.face,map);
@@ -171,5 +259,5 @@ function hints(p,map,items) {
     return row.proof+"；余"+row.left.join("")+"（"+parts+"）"+(hits.length?"；部件匹配待验："+hits.slice(0,4).join("、"):"");
   }).join("\n");
 }
-root.DengmiCoach={parse,features,stats,relevant,lengthOf,missing,assess,plans,lookup,hints};
+root.DengmiCoach={parse,features,stats,relevant,lengthOf,missing,assess,plans,lookup,hints,split,subtract,combine,contains,hanziCalc,DEFORM,POLY,EMBED,shapes};
 })(typeof window==="undefined"?globalThis:window);

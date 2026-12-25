@@ -131,7 +131,8 @@ replies=[correct];
 getEl('aiSolveBtn').onclick();
 await waitFor(()=>getEl('verdictOk').onclick);
 assert.ok(getEl('aiSolveOut').innerHTML.includes('推断：黄体'));
-assert.ok(req.at(-1).messages.at(-1).content.includes('本机离合试算'));
+assert.ok(!req.at(-1).messages.at(-1).content.includes('字形计算')); // 独立分析通过核验，不注入辅助
+assert.ok(req.at(-1).messages.reduce((a,m)=>a+m.content.length,0) <= 700); // 普通题提示词预算
 getEl('verdictOk').onclick();
 assert.ok(L.local().items.some(x=>x.answer==='黄体'));
 const attempt=L.think.load()[0];
