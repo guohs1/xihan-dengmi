@@ -159,6 +159,8 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   return tryAttempt(!!onDelta).catch(function (err) {
     if (cfg._signal?.aborted || err.code==="FILTERED") throw err;
     if (err.code==="EMPTY_CONTENT" || err.code==="OUTPUT_LIMIT") {
+      // Assisted modes spend the next slot on a changed prompt, never on an identical replay.
+      if (cfg._budget?.assistNext) throw err;
       if (cfg._budget && !cfg._budget.left && !cfg._budget.recovery) throw err;
       if (cfg._budget?.recovered) throw err;
       if (cfg._budget) cfg._budget.recovered=true;
