@@ -409,7 +409,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   }
   function tryAttempt(stream) {
     return attempt(stream, useReasoning).catch(function (err) {
-      /* 渠道不支持拉满的输出上限：回退 32768 重试一次并提示，不占作答预算。 */
+      /* 渠道不支持该输出上限：回退 32768 重试一次并提示，不占作答预算。 */
       if ((maxTokens || 600) > 32768 && !got && [400,422].includes(err.status) &&
           /max_tokens|max(?:imum)?[^.]{0,40}(?:output|tokens?)|output[^.]{0,40}(?:limit|exceed|maximum)|too large|exceed/i.test(String((err && err.message) || err))) {
         if (onDelta) onDelta("（渠道拒绝 " + (maxTokens || 600) + " 输出上限，已回退 32768 重试…）", "");
@@ -435,7 +435,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
       if (cfg._budget?.recovered) throw err;
       if (cfg._budget) cfg._budget.recovered=true;
       var tokens=maxTokens || 600;
-      if (err.code==="OUTPUT_LIMIT") tokens=Math.min(393216,Math.max(32768,tokens*2));
+      if (err.code==="OUTPUT_LIMIT") tokens=Math.min(32768,Math.max(32768,tokens*2));
       // A second identical stream does not repair a gateway that drops all deltas.
       return attempt(false,false,tokens,true);
     }
@@ -1136,7 +1136,7 @@ async function rounds({cfg,p,ctx,local,mode="auto",deep=false,signal,onDelta},se
     if (assist) trace.materials=pack.blocks;
     let r;
     try {
-      r=await callLLMJSON(cfg,messages,393216,interrupted?undefined:onDelta,{
+      r=await callLLMJSON(cfg,messages,32768,interrupted?undefined:onDelta,{
         requireSteps:true,face:p.face,cat:p.cat,hint:p.hint,signal,pool,single:true,session
       });
     } catch(e) {
@@ -1229,7 +1229,7 @@ return {localPanel,controls,tracePanel,progress};
 };
 
 ;
-/* 溪寒灯谜 v4.0.3 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v4.0.4 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -1310,7 +1310,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "4.0.3";
+var VER = "4.0.4";
 /* 缓存拆版（v2.12.3）：题库分片用数据自己的版本，不随 app 升版失效；
    重建大题库（build_bigdata）时同步升 DATA_VER，重建经验库（build_learning）时升 LEARN_VER */
 var DATA_VER = "2.1.0", LEARN_VER = "4.0.1";
@@ -3391,7 +3391,7 @@ el("followSend").onclick = function () {
     '<pre class="streambox" id="followStream' + roundNo + '" hidden></pre>';
   roundsEl.appendChild(slot);
   setFb(fbF, "");
-  callLLMJSON(cfgF, followMessages(p, r, followRounds, question), 393216,
+  callLLMJSON(cfgF, followMessages(p, r, followRounds, question), 32768,
     streamRender("followStream" + roundNo),
     { requireSteps: true, face: p.face, cat: p.cat, hint: p.hint,
       think: { kind: "追问修正", face: p.face, cat: p.cat, hint: p.hint || "" } })

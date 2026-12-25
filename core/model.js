@@ -147,7 +147,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   }
   function tryAttempt(stream) {
     return attempt(stream, useReasoning).catch(function (err) {
-      /* 渠道不支持拉满的输出上限：回退 32768 重试一次并提示，不占作答预算。 */
+      /* 渠道不支持该输出上限：回退 32768 重试一次并提示，不占作答预算。 */
       if ((maxTokens || 600) > 32768 && !got && [400,422].includes(err.status) &&
           /max_tokens|max(?:imum)?[^.]{0,40}(?:output|tokens?)|output[^.]{0,40}(?:limit|exceed|maximum)|too large|exceed/i.test(String((err && err.message) || err))) {
         if (onDelta) onDelta("（渠道拒绝 " + (maxTokens || 600) + " 输出上限，已回退 32768 重试…）", "");
@@ -173,7 +173,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
       if (cfg._budget?.recovered) throw err;
       if (cfg._budget) cfg._budget.recovered=true;
       var tokens=maxTokens || 600;
-      if (err.code==="OUTPUT_LIMIT") tokens=Math.min(393216,Math.max(32768,tokens*2));
+      if (err.code==="OUTPUT_LIMIT") tokens=Math.min(32768,Math.max(32768,tokens*2));
       // A second identical stream does not repair a gateway that drops all deltas.
       return attempt(false,false,tokens,true);
     }
