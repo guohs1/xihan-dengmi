@@ -73,7 +73,10 @@ async function onRequestPost({ request }) {
   try {
     const res = await fetch(url.toString(), {
       method: "POST",
-      redirect: "error",
+      // v2.12.1：不能用 redirect:"error"——本站 Pages 兼容日期早于 2026-12-22 时
+      // Workers 构造 Request 即抛 TypeError，请求根本发不到上游（线上全量 502）。
+      // 改 manual 手动拦截 3xx，同样拒绝跟随、防 Authorization 带到未校验主机。
+      redirect: "manual",
       signal: ctrl.signal,
       headers: {
         "Content-Type": "application/json",
@@ -85,6 +88,11 @@ async function onRequestPost({ request }) {
           (body?.reasoning && ["low","medium","high"].includes(body.reasoning.effort))
             ? { reasoning: { effort: body.reasoning.effort, exclude: body.reasoning.exclude === true }, enable_thinking: false } : {})),
     });
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      clearTimeout(timer);
+      try { await res.body?.cancel(); } catch {}
+      return upstreamError(res.status, "", "上游返回重定向，已拒绝跟随");
+    }
     const ct = (res.headers.get("Content-Type") || "").toLowerCase();
     if (wantStream && res.ok && res.body && ct.includes("text/event-stream")) {
       armIdle();
