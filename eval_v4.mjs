@@ -101,7 +101,9 @@ ctx.fetch=async (url,init)=>{
   assert.match(url,/invalid\.example/);
   calls.push(JSON.parse(init.body));
   assert.ok(replies.length,"unexpected request");
-  return Response.json({choices:[{message:{content:replies.shift()}}]});
+  const next=replies.shift();
+  if(typeof next==="object")return Response.json({choices:[next]});
+  return Response.json({choices:[{message:{content:next}}]});
 };
 const q=p("左日右月");
 const reply=(answer,segment=q.face)=>JSON.stringify({answer,methods:["拼合"],steps:[{segment,detail:"左右拼合"}],
@@ -144,6 +146,26 @@ assert.ok(L.think.isPending(L.think.load()[0]));
 assert.equal(parseFinal(reply("朋"),{...q,requireSteps:true}).decision,"tentative");
 r=await run([reply("明","春风"),reply("朋","春风")],{deep:true,p:p("春风"),local:[]});
 assert.equal(r.result.decision,"tentative");assert.match(r.warning,/冲突/);
+// A transport retry must not consume the assisted round on truncated/empty answers.
+const lengthStop={finish_reason:"length",message:{content:"{",reasoning_content:"not-a-final-answer"}};
+for(const truncated of [lengthStop,{finish_reason:"stop",message:{content:""}}]){
+  for(const mode of ["auto","glyph"]){
+    const repaired=await run([truncated,good],{mode,onDelta:()=>{}});
+    assert.equal(repaired.result.answer,"明");
+    assert.equal(repaired.trace.first,"");
+    assert.equal(repaired.trace.requests,2);
+    assert.equal(calls[0].stream,true);
+    assert.equal(calls[1].stream,false);
+    assert.doesNotMatch(JSON.stringify(calls[0]),/本机候选/);
+    assert.match(JSON.stringify(calls[1]),/本机候选/);
+    assert.doesNotMatch(JSON.stringify(calls[1]),/not-a-final-answer/);
+  }
+}
+await assert.rejects(run([lengthStop,lengthStop],{mode:"auto"}),e=>e.code==="OUTPUT_LIMIT");
+assert.equal(calls.length,2);
+await run([lengthStop,good],{mode:"pure"});
+assert.equal(calls.length,2);
+assert.doesNotMatch(JSON.stringify(calls),/本机候选|字形计算/);
 const abort=new AbortController();
 abort.abort();
 await assert.rejects(run([good],{signal:abort.signal}),/取消/);
