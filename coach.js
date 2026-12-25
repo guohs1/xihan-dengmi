@@ -125,8 +125,8 @@ const POLY = {行:"xíng/háng",长:"cháng/zhǎng",乐:"lè/yuè",重:"zhòng/c
   应:"yīng/yìng",难:"nán/nàn",弹:"tán/dàn",看:"kàn/kān",量:"liáng/liàng",兴:"xīng/xìng",
   折:"zhé/shé",划:"huá/huà",圈:"quān/juàn",扇:"shàn/shān",模:"mó/mú",宿:"sù/xiǔ",
   脉:"mài/mò",佛:"fó/fú",仔:"zǐ/zǎi",载:"zài/zǎi",转:"zhuǎn/zhuàn",坊:"fāng/fáng",
-  壳:"ké/qiào",仇:"chóu/qiú",劲:"jìn/jìng",泊2:"",朝:"cháo/zhāo",薄2:""};
-delete POLY["泊2"]; delete POLY["薄2"];
+  壳:"ké/qiào",仇:"chóu/qiú",劲:"jìn/jìng",朝:"cháo/zhāo"};
+
 function split(c,map) {
   if (shapes[c]) return shapes[c];
   const ids = map && map[c] && map[c][2];
@@ -143,12 +143,12 @@ function plans(face,map) {
     for (let j=0;j<a.length;j++) {
       if (j===i || j===i+1 || a[j]!==a[i+1]) continue;
       const used=[i,i+1,j];
-      const desc=used.map(n=>a[n]+(n+1)).join("→");
+      const desc="用「"+a[i]+a[i+1]+"」抵消第"+(j+1)+"字「"+a[j]+"」";
       ops.push({used,desc});
       if (i>0 && i+2<a.length && j!==i-1 && j!==i+2) {
         const pair=split(a[i-1],map), k=pair.indexOf(a[i+2]);
         if (k>=0) ops.push({used:used.concat(i-1,i+2), extra:pair[1-k],
-          desc:desc+"；"+a[i-1]+i+"−"+a[i+2]+(i+3)+"="+pair[1-k]});
+          desc:desc+"；「"+a[i-1]+"」去「"+a[i+2]+"」余「"+pair[1-k]+"」"});
       }
     }
   }
@@ -243,20 +243,16 @@ function hanziCalc(p,map){
   }
   return lines.slice(0,5).concat(combos.length?["跨字组合候选："+combos.slice(0,8).join("；")]:[]).join("\n");
 }
-function hints(p,map,items) {
+// Use only category-matched dictionary entries supplied by the caller.
+function hints(p,map,items=[],dicts={}) {
   if (!/离合|拆字|增损/.test(p.hint)) return "";
-  const rows=plans(p.face,map);
-  if (!rows.length) return "";
-  const words = new Set();
-  if (/医[疗学]|生理/.test(p.cat)) {
-    "血压 体温 体检 休克 抗体 黄疸 心率 肝炎 黄体 血栓 血型 贫血 白血 红斑 心肌 体液 肌肉 药物 胃炎 抗原 病毒 供氧 缺氧 体征 血清 胎盘 免疫 细胞 胰岛 骨折".split(" ").forEach(w=>words.add(w));
-  }
-  for (const it of items) if (p.cat && clean(it.cat)===clean(p.cat) && clean(it.face)!==clean(p.face) &&
-      chars(it.answer).length===2) words.add(it.answer);
-  return rows.slice(0,3).map(row=>{
-    const parts=row.left.map(c=>split(c,map).join("+")||c).join("、");
+  const words=new Set(Object.values(dicts).filter(d=>new RegExp(d.trigger).test(p.cat))
+    .flatMap(d=>d.entries||[]));
+  for(const it of items) if(p.cat && clean(it.cat)===clean(p.cat) &&
+    clean(it.face)!==clean(p.face) && chars(it.answer).length===2) words.add(it.answer);
+  return plans(p.face,map).slice(0,3).map(row=>{
     const hits=lookup(row,[...words],map);
-    return row.proof+"；余"+row.left.join("")+"（"+parts+"）"+(hits.length?"；部件匹配待验："+hits.slice(0,4).join("、"):"");
+    return row.proof+"；余"+row.left.join("")+(hits.length?"；部件匹配待验："+hits.slice(0,4).join("、"):"");
   }).join("\n");
 }
 root.DengmiCoach={parse,features,stats,relevant,lengthOf,missing,assess,plans,lookup,hints,split,subtract,combine,contains,hanziCalc,DEFORM,POLY,EMBED,shapes};

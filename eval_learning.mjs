@@ -41,13 +41,22 @@ function familyOf(test, trainFaces) {
 }
 
 /* ---------- 数据 ---------- */
-const corpus = (await L.load()).items.map((x) => ({
+const research = process.argv.includes("--research");
+const all = (await L.load()).items;
+const active = L.model().items.filter(x=>x.origin==="corpus");
+console.log("内置经验 " + all.length + "，生效 " + active.length + "。仅评方法推荐，不评谜底。");
+console.log(research ? "研究模式（含待审条目，不代表线上）" : "运行时模式（只用已审核启用条目）");
+const corpus = (research ? all : active).map((x) => ({
   face: x.face, cat: x.cat, answer: x.answer, methods: x.methods || [],
   explain: x.explain || "", source: x.source || "", id: x.id
 }));
 const usable = corpus.filter((x) => x.methods.length);
 console.log(`经验库条目 ${corpus.length}，有方法标注 ${usable.length} 条\n`);
 
+if (!usable.length) {
+  console.log("暂无生效且有标注的样本，跳过。用 --research 单独查看研究样本。");
+  process.exit(0);
+}
 /* A. 样本内留一法 */
 const aOn = L.replay(L.build(corpus, [], true), extra);
 const aOff = L.replay(L.build(corpus, [], false), extra);

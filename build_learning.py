@@ -13,7 +13,7 @@ import json, pathlib, re, sys, datetime
 ROOT = pathlib.Path(__file__).parent
 SRC = ROOT / "learn" / "corpus.json"
 OUT = ROOT / "data" / "learning.json"
-VERSION = "2.5.1"
+VERSION = "4.0.0"
 
 PUNCT = r"[\s，。、·・；：！？,.!?;:\"'“”‘’（）()《》〈〉「」『』]"
 
@@ -44,7 +44,7 @@ def load_method_names():
 
 def method_id_of(x, names):
     x = str(x or "").strip()
-    if re.fullmatch(r"m\d{2}", x):
+    if re.fullmatch(r"m(?:0[1-9]|[1-3]\d|40)", x):
         return x
     for mid, title in names.items():
         if x and (x == title or x == re.sub(r"法$", "", title) + "法" or x == re.sub(r"法$", "", title)):
@@ -57,11 +57,16 @@ def main():
         print(f"[skip] 未找到 {SRC}")
         return
     src = json.loads(SRC.read_text(encoding="utf-8"))
-    raw = src.get("items", src if isinstance(src, list) else [])
+    raw = src if isinstance(src, list) else src.get("items", [])
+    if not isinstance(raw, list):
+        raise ValueError("items 必须为数组")
     names = load_method_names()
 
     items, seen, skipped, warned = [], set(), [], []
     for i, it in enumerate(raw):
+        if not isinstance(it, dict):
+            skipped.append(f"#{i + 1} 条目必须是对象")
+            continue
         face = re.sub(r"^[「『“\"《]+|[」』”\"》]+$", "", str(it.get("face", "")).strip())
         cat = str(it.get("cat", it.get("category", ""))).strip()
         answer = str(it.get("answer", "")).strip()
@@ -86,7 +91,12 @@ def main():
         if not explain:
             warned.append(f"{label} 无解析，只能作相似例，无法提供扣合经验")
         seen.add(key)
+        state = it.get("state") or ("approved" if it.get("enabled") is True else "pending")
+        if state not in ("approved", "pending", "disabled", "rejected"):
+            state = "pending"
         items.append({
+            "state": state,
+            "enabled": bool(explain and state == "approved" and it.get("enabled") is not False),
             "id": f"L{len(items) + 1:03d}",
             "face": face,
             "cat": cat,
@@ -114,7 +124,19 @@ def main():
         "stats": {"methods": hist_m, "cats": hist_c, "sources": hist_s},
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", dir=OUT.parent, delete=False, encoding="utf-8") as tmp:
+        pending = pathlib.Path(tmp.name)
+        try:
+            json.dump(data, tmp, ensure_ascii=False, separators=(",", ":"))
+        except Exception:
+            tmp.close()
+            pending.unlink(missing_ok=True)
+            raise
+    try:
+        pending.replace(OUT)
+    finally:
+        pending.unlink(missing_ok=True)
 
     for s in skipped:
         print(f"[skip] {s}")
