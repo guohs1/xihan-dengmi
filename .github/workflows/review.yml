@@ -1,0 +1,49 @@
+name: Prepare reviewed corpus PR
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: 已人工核对谜底、解析、隐私和授权的 Issue 编号
+        required: true
+        type: string
+permissions:
+  contents: write
+  issues: read
+  pull-requests: write
+jobs:
+  review:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NUMBER: ${{ inputs.issue }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Validate one Issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$NUMBER" =~ ^[1-9][0-9]{0,8}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER" | python -X utf8 review_issue.py --issue "$NUMBER"
+      - run: python -X utf8 build_learning.py && python -X utf8 offline.py
+      - name: Open a review branch only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch="corpus/issue-$NUMBER-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git switch -c "$branch"
+          git add -- learn/corpus.json data/learning.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Review corpus #$NUMBER"
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --base main --head "$branch" --title "待复核语料 #$NUMBER" --body "合并前请逐字复核本 PR 的题面、解析、迁移规则与来源。Closes #$NUMBER"

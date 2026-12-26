@@ -7,22 +7,23 @@ button,input,textarea{padding:7px;border:1px solid #cfbdad;border-radius:7px}but
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.8 monospace}#status{color:#08695a;font-weight:bold}table{width:100%;text-align:right;border-collapse:collapse}td,th{border-bottom:1px solid #dad1bf;padding:6px}td:first-child,th:first-child{text-align:left}small{color:#655b50}#info{overflow-wrap:anywhere}input{width:55px}
 </style>
 <h1>溪寒灯谜 · 代理盲测</h1>
-<p><a href="bench.html">四模式首测</a>　<a href="bench.html?stage=compare">留出题对照</a></p><p id="info"></p><p>仅通过本站 Workers 调用当前自定义接口，按渠道计费。使用内置资料，隔离个人经验。只在本机评分，记录保存在此浏览器。</p>
-<label>每行填一题，格式为「谜面|谜目|提示|谜底」。无提示留空，首测最多 10 题，留出对照最多 5 题。
+<p><a href="bench.html">四模式首测</a>　<a href="bench.html?stage=compare">留出题对照</a>　<a href="?stage=gold">检索开关</a>　<a href="?stage=rules">规律批次</a></p><p id="info"></p><p>仅通过本站 Workers 调用当前自定义接口，按渠道计费。使用内置资料，隔离个人经验。只在本机评分，记录保存在此浏览器。</p>
+<div id="goldOptions" hidden><input type="file" accept=".json" id="file" style="width:auto"><label id="batchLabel"> 规律批次 <input id="batch" style="width:150px" placeholder="issue-123"></label> <button id="download">导出配对报告</button></div>
+<label><span id="format">每行填一题，格式为「谜面|谜目|提示|谜底」。无提示留空，首测最多 10 题，留出对照最多 5 题。</span>
 <textarea id="sheet" autocomplete="off" spellcheck="false"></textarea></label>
 <p><label>此前已用 <input id="past" value="0" type="number" min="0" max="100"></label> 次　总上限 100 次，首测至多累计 80 次，失败也计入。</p>
 <button id="start" disabled>开始代理盲测</button> <button id="pause" disabled>暂停</button>
 <p role="status" id="status">载入中</p>
 <table><thead><tr><th>模式</th><th>答对 / 已测</th><th>正确率</th><th>请求</th><th>输入</th><th>输出</th><th>总 Token</th><th>每题</th></tr></thead><tbody id="body"></tbody></table>
 <small>谜底去除标点和空格后匹配，未解计错。用量缺失显示「—」。</small>
-<details><summary>逐次用量与复核情况</summary><pre id="trace"></pre></details><pre id="rows"></pre>
+<pre id="pairStats"></pre><details><summary>逐次用量与复核情况</summary><pre id="trace"></pre></details><pre id="rows"></pre>
 <script>
 "use strict";
 if(self!==top)throw Error("top level only");
 const $=id=>document.getElementById(id);
-const paired=new URLSearchParams(location.search).get("stage")==="compare";
-const base="dengmi_proxy_bench_v1",slot=paired?base+"_pair":base;
-const ceiling=paired?100:80;
+const stage=new URLSearchParams(location.search).get("stage"),paired=stage==="compare",gold=stage==="gold"||stage==="rules";
+const base="dengmi_proxy_bench_v1",slot=gold?base+"_"+stage:paired?base+"_pair":base;
+const ceiling=gold||paired?100:80;
 const finished=log=>log?.list?.length>0&&log.rows.length===log.list.length*4;
 function baseline(){
  const b=JSON.parse(localStorage.getItem(base)||"null");
@@ -34,13 +35,81 @@ if(paired){
  $("start").textContent="开始代理对照";
  $("past").disabled=true;
 }
-const names=paired?{old:"原版",next:"精简版"}:{pure:"纯模型",solo:"独立推理",glyph:"字形辅助",auto:"自动增强"};
+const names=gold?{off:"关闭",on:"开启"}:paired?{old:"原版",next:"精简版"}:{pure:"纯模型",solo:"独立推理",glyph:"字形辅助",auto:"自动增强"};
 const modes=Object.keys(names);
 const report=s=>$("status").textContent=s;
 const norm=s=>String(s||"").normalize("NFKC").replace(/[\s\p{P}\p{Z}]/gu,"");
 const read=()=>JSON.parse(localStorage.getItem(slot)||"null");
 let log=read(),running=false,stop=false,worker,model;
 const save=()=>localStorage.setItem(slot,JSON.stringify(log));
+async function digest(s){
+ const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));
+ return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function parseGold(){
+ const pack=JSON.parse($("sheet").value),res=await fetch("learn/holdout.json",{cache:"no-cache"});
+ if(!res.ok||pack.schema!=="dengmi-holdout-1"||!Array.isArray(pack.items)||pack.items.length>300)throw Error("请导入隔离题单");
+ const lock=await res.json(),groups=new Map(),seen=new Set();
+ for(const x of pack.items){
+   const r=[x.face,x.cat,x.hint||"",x.answer,x.group,x.id,x.origin],k=await digest(norm(x.face));
+   if(seen.has(k)||lock[k]!==await digest(JSON.stringify(r)))throw Error("题单被改动、未登记或有重复");
+   seen.add(k);
+   if(!["刊载","公开题"].includes(x.origin))continue;
+   if(!groups.has(x.group))groups.set(x.group,[]);
+   groups.get(x.group).push(r);
+ }
+ const list=[];
+ while([...groups.values()].some(a=>a.length))for(const a of groups.values())if(a.length)list.push(a.shift());
+ if(!list.length)throw Error("没有可评分样本");
+ return list;
+}
+function pairedReport(run){
+ const pairs=[],cuts={};
+ run.list.forEach((q,i)=>{
+   const rows=["off","on"].map(mode=>run.rows.find(r=>r.i===i&&r.mode===mode));
+   if(rows.every(Boolean))pairs.push({q,i,rows});
+ });
+ function metrics(data){
+   return ["off","on"].map((mode,j)=>{
+     const calls=run.calls.filter(c=>c.mode===mode&&data.some(x=>x.i===c.i));
+     const rows=data.map(x=>x.rows[j]),n=rows.length;
+     const pct=f=>n?+(100*rows.filter(f).length/n).toFixed(2):null;
+     const total=calls.length&&calls.every(c=>Number.isSafeInteger(c.total))?calls.reduce((t,c)=>t+c.total,0):null;
+     return {mode,n,首答率:pct(r=>norm(r.first)===norm(run.list[r.i][3])),最终命中率:pct(r=>r.ok),
+       正解且解析结构通过率:pct(r=>r.ok&&r.analysisOK),平均请求数:n?+(calls.length/n).toFixed(2):null,
+       总Token:total,平均Token:total!=null&&n?Math.round(total/n):null,
+       迁移提示触发数:rows.filter(r=>r.layers?.includes("跨题规律，须核实")).length};
+   });
+ }
+ for(const j of [4,6])for(const key of new Set(pairs.map(x=>x.q[j])))cuts[key]=metrics(pairs.filter(x=>x.q[j]===key));
+ return {实验:run.batch||"检索",实际请求总数:run.calls.length,全部请求Token:run.calls.every(c=>Number.isSafeInteger(c.total))?run.calls.reduce((n,c)=>n+c.total,0):null,配对数:pairs.length,未完成:run.list.length-pairs.length,整体:metrics(pairs),分层:cuts,
+   新增错题:pairs.filter(x=>x.rows[0].ok&&!x.rows[1].ok).map(x=>x.q[5]),
+   新增正解:pairs.filter(x=>!x.rows[0].ok&&x.rows[1].ok).map(x=>x.q[5])};
+}
+const used=()=>Math.max(0,...[base,base+"_pair",base+"_gold",base+"_rules"].map(k=>{
+ const r=JSON.parse(localStorage.getItem(k)||"null");
+ return r?r.past+r.calls.length:0;
+}));
+async function corpus(batch){
+ const res=await fetch("data/learning.json?v=4.3.0",{cache:"no-cache"});
+ if(!res.ok)throw Error("经验库不可用");
+ const data=await res.json();
+ if(batch&&!data.items.some(x=>x.batch===batch&&x.enabled&&x.state==="approved"&&x.transfer))throw Error("没有该批已发布的迁移标注");
+ return digest(JSON.stringify(data));
+}
+if(gold){
+ document.querySelector("h1").textContent="隔离题单 · 同题配对";
+ $("goldOptions").hidden=false;$("batchLabel").hidden=stage!=="rules";
+ $("format").textContent="导入私有 JSON 题单。按题型交错抽取，待审题不计分。每题两组，各最多两次请求，额度不足会暂停。";
+ $("past").value=String(used());
+ $("file").onchange=async()=>{if($("file").files[0])$("sheet").value=await $("file").files[0].text()};
+ $("download").onclick=()=>{
+  if(!log)return;
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({...pairedReport(log),模型:model,参数:[0.25,32768],经验库:log.snapshot,请求:log.calls},null,2)],{type:"application/json"}));
+  a.download="paired-results.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+ };
+}
 function current(){
  const store=JSON.parse(localStorage.getItem("dengmi_llms")||"{}");
  const c=store.list?.find(x=>x.id===store.currentId);
@@ -49,7 +118,8 @@ function current(){
 }
 function check(){
  const c=current();
- const descriptor=JSON.stringify([c.id,c.baseUrl,c.model]);
+ if(!c.model||/[@?#]/.test(c.baseUrl))throw Error("配置");
+  const descriptor=JSON.stringify([c.id,c.baseUrl,c.model]);
  if((paired&&baseline().descriptor!==descriptor)||(log&&log.descriptor!==descriptor))throw Error("配置改变");
  $("info").textContent="自定义（OpenAI 兼容接口） · 代理（经本站 Workers） · "+c.baseUrl+" · "+c.model;
  model=c.model;return descriptor
@@ -61,12 +131,17 @@ function parse(){
  if(list.length>10||list.some(a=>a.length!==4||!a[0]||!a[1]||!a[3]||a.join("").length>300))throw Error("格式");
  return list;
 }
-const count=()=>log.past+log.calls.length;
+const count=()=>Math.max(used(),log.past+log.calls.length);
 function show(){
  $("sheet").disabled=!!log||running;
  $("past").disabled=paired||!!log||running;
  $("pause").disabled=!running;
  $("start").disabled=running||!!log&&(count()>=ceiling||log.rows.length>=log.list.length*modes.length);
+ if(gold){
+  $("batch").disabled=$("file").disabled=!!log||running;
+  $("download").disabled=!log;
+  if(log){$("batch").value=log.batch;$("pairStats").textContent="仅完整配对，解析仅作机械校验，分层详见导出。\n"+JSON.stringify({...pairedReport(log),分层:undefined},null,2)}
+ }
  $("body").replaceChildren();
  for(const mode of modes){
   const rows=log?.rows.filter(r=>r.mode===mode)||[],calls=log?.calls.filter(r=>r.mode===mode)||[];
@@ -98,7 +173,8 @@ function turn(i,mode,p,expected){
    check();
    const {baseUrl,key,model}=current();
    const {messages,temperature,max_tokens}=m;
-   const call={i,mode,time:Date.now(),chars:messages.reduce((n,v)=>n+v.content.length,0)};
+   if(gold&&(temperature!==0.25||max_tokens!==32768))return fail("推理参数变化");
+    const call={i,mode,temperature,max_tokens,time:Date.now(),chars:messages.reduce((n,v)=>n+v.content.length,0)};
    log.calls.push(call);save();
    report("累计 "+count()+" / 100 次 · 第 "+(i+1)+" 题 · "+names[mode]+" · 请求中");
    const res=await fetch("/api/llm",{method:"POST",redirect:"error",headers:{"Content-Type":"application/json"},
@@ -111,14 +187,15 @@ function turn(i,mode,p,expected){
    call.cached=u.prompt_cache_hit_tokens??u.prompt_tokens_details?.cached_tokens;
    call.reasoning=u.completion_tokens_details?.reasoning_tokens;
    call.served=String(obj.model||"").replaceAll(key,"[隐藏]").slice(0,100);
-   call.ms=Date.now()-call.time;save();show();
+   if(gold&&call.served&&log.calls.some(c=>c.served&&c.served!==call.served)){save();return fail("服务端模型已变更")}
+    call.ms=Date.now()-call.time;save();show();
    if(!Number.isSafeInteger(call.total)||call.total<0||!obj.choices?.length)return fail("缺少模型用量或答案");
    const content=obj.choices[0]?.message?.content;
    if(typeof content!=="string"||!content.trim())return fail("模型返回空正文，结束原因 "+String(obj.choices[0]?.finish_reason||"未知").replaceAll(key,"[隐藏]").slice(0,30));
    worker.postMessage({type:"response",choices:[{message:{content:content.replaceAll(key,"[隐藏]")}}]});
   }catch{fail("代理请求或本地记录异常")}
  };
- worker.postMessage({type:"solve",mode:paired?"auto":mode,p,model,variant:mode==="next"?"concise":"original"});
+ worker.postMessage({type:"solve",mode:gold||paired?"auto":mode,p,model,snapshot:log.snapshot,excludeBatch:mode==="off"?log.batch:"",variant:mode==="off"&&!log.batch?"disabled":mode==="next"?"concise":"original"});
  });
 }
 async function start(lock){
@@ -126,13 +203,18 @@ async function start(lock){
  log=read();
  if(!log){
   if(!paired&&!$("past").value.trim())throw Error("请填写已用次数");
-  const past=paired?baseline().past+baseline().calls.length:Number($("past").value);
+  const past=Math.max(used(),paired?baseline().past+baseline().calls.length:Number($("past").value));
   if(!Number.isInteger(past)||past<0||past>=ceiling)throw Error("请核对已用次数");
-  const list=parse(),descriptor=check();
-  log={past,list,descriptor,calls:[],rows:[]};save();
+  const batch=stage==="rules"?$("batch").value.trim():"";
+   if(stage==="rules"&&!/^[a-z0-9_-]{1,48}$/.test(batch))throw Error("请输入批次编号");
+   const list=gold?await parseGold():parse(),descriptor=check();
+   const snapshot=gold?await corpus(batch):null;
+   log={past,list,descriptor,batch,snapshot,calls:[],rows:[]};save();
  }
+ if(gold&&await corpus(log.batch)!==log.snapshot)throw Error("经验库已变化，禁止混合评测");
+ log.past=Math.max(log.past,used()-log.calls.length);
  check();stop=false;running=true;show();report("正在准备第一题");
- worker=new Worker("bench-worker.js?v=4");
+ worker=new Worker("bench-worker.js?v=5");
  for(let i=0;i<log.list.length;i++){
   const [face,cat,hint,expected]=log.list[i];
   for(let j=0;j<modes.length;j++){
@@ -142,7 +224,7 @@ async function start(lock){
    await turn(i,mode,{face,cat,hint},expected);
   }
  }
- report((paired?"对照":"首测")+"完成 · 累计 "+count()+" / 100 次");
+ report((gold||paired?"对照":"首测")+"完成 · 累计 "+count()+" / 100 次");
 }
 $("start").onclick=async()=>{
  $("start").disabled=true;
@@ -154,7 +236,7 @@ $("pause").onclick=()=>{stop=true;report("当前请求结束后暂停")};
 try{
  check();
  if(paired)$("past").value=baseline().past+baseline().calls.length;
- if(log){$("sheet").value=log.list.map(r=>r.join("|")).join("\n");$("past").value=log.past}
+ if(log){$("sheet").value=gold?"已锁定 "+log.list.length+" 道题":log.list.map(r=>r.join("|")).join("\n");$("past").value=log.past}
  show();report(log?"已记录 "+count()+" / 100 次，已测 "+log.rows.length+" 组":"等待导入题目")
 }catch{report(paired?"请先完成四模式首测并保持同一配置。":"请在模型设置中选择自定义 OpenAI 兼容接口，调用模式选择代理。")}
 </script></html>

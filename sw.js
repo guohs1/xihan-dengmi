@@ -1,9 +1,9 @@
-/* 溪寒灯谜 Service Worker v4.2.0 — 缓存拆版：app 缓存随前端升版，题库 data 缓存用数据版本，
+/* 溪寒灯谜 Service Worker v4.3.0 — 缓存拆版：app 缓存随前端升版，题库 data 缓存用数据版本，
    前端小修复不再作废 2.25MB 题库分片缓存。资源 ?v= 只升改动过的文件。 */
-var APP_CACHE = "dengmi-app-v4.2.0";
+var APP_CACHE = "dengmi-app-v4.3.0";
 var DATA_CACHE = "dengmi-data-v2.1.0"; /* 与 app.js DATA_VER 同步；learning.json 以 ?v=LEARN_VER 区分 */
 var ASSETS = [
-  "./", "./index.html", "./style.css?v=2.12.2", "./dengmi.js?v=4.2.0",
+  "./", "./index.html", "./style.css?v=2.12.2", "./dengmi.js?v=4.3.0",
   "./data.js?v=2.14.0", "./lantern-bg.js?v=2.12.2", "./manifest.webmanifest", "./assets/icon.svg"
 ];
 self.addEventListener("install", function (e) {
@@ -23,7 +23,7 @@ self.addEventListener("fetch", function (e) {
   if (url.origin !== location.origin || e.request.method !== "GET" || url.pathname.indexOf("/api/") >= 0) return; // API 不缓存
   var isHtml = e.request.mode === "navigate" || url.pathname.endsWith("/") ||
     url.pathname.endsWith(".html");
-  if (isHtml) { // HTML network-first，避免缓存卡旧版
+  if (isHtml || /\/(?:data\/learning|learn\/holdout)\.json$/.test(url.pathname)) { // HTML network-first，避免缓存卡旧版
     e.respondWith(fetch(e.request).then(function (res) {
       if (res.ok) { var copy = res.clone();
         caches.open(APP_CACHE).then(function (c) { c.put(e.request, copy); }); }

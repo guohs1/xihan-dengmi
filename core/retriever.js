@@ -1,7 +1,7 @@
 "use strict";
 /* 溪寒灯谜 · retriever */
 window.DengmiCore = window.DengmiCore || {};
-window.DengmiCore.retriever = function ({Knowledge,Coach,norm,getMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive}) {
+window.DengmiCore.retriever = function ({Transfer,Knowledge,Coach,norm,getMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive}) {
 function dictHits(p, extra) {
   if (!p.cat || !/离合|拆字|增损|拼合/.test(p.hint||"") || Knowledge.gridOf(p)) return "";
   const map=getMap(), face=norm(p.face), n=Coach.lengthOf(p.cat);
@@ -31,6 +31,7 @@ function dictHits(p, extra) {
 }
 
 function assistance(p,ctx,local,mode) {
+  if(ctx?.retrievalOff)return {blocks:[],rules:[]};
   const blocks=[], rules=[], full=mode==="auto";
   const map=getMap(), f=norm(p.face);
   const state=full && learnLocal();
@@ -47,6 +48,8 @@ function assistance(p,ctx,local,mode) {
   }
   if (full) {
     if (enabled) {
+      const hints=Transfer.hints(p,state,ctx?.excludeBatch);
+      if(hints.length)add("跨题规律，须核实",hints.join("；"),90);
       if(glyph&&!/谐音|用典|会意|象形/.test(p.hint||"")){
         const guard=Adaptive.safeguards(state,p)[0];
         if(guard)add("已确认错例归纳",guard.text,60);

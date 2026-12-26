@@ -79,7 +79,7 @@ async function rounds({cfg,p,ctx,local,mode="auto",deep=false,signal,onDelta},se
     const grade=Evidence.grade(r,p,solveIssues,proof);
     Object.assign(entry,{answer:r.answer,decision:r.decision,...grade});
     if(!round)trace.first=r.answer;
-    if(mode==="auto" && (!trace.discovery || trace.discovery.state==="empty")){
+    if(!ctx?.retrievalOff && mode==="auto" && (!trace.discovery || trace.discovery.state==="empty")){
       const discovery=await Research.check({p,answer:r.answer,need:entry.submitted?.need,extra:ctx?.extra,allowed,signal});
       if(signal?.aborted)throw Error("已取消");
       if(discovery)trace.discovery={...discovery,round:round+1,summary:Research.summary(discovery)};

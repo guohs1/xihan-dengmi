@@ -1386,8 +1386,9 @@ function learnLocal() {
 
 // Old backups/imports default to pending. A disabled record always stays out.
 function approved(x) {
-  return !!x && !!String(x.explain || "").trim() && x.enabled !== false &&
-    (x.state === "approved" || (!x.state && x.enabled === true));
+  return !!x && typeof x === "object" && !!String(x.explain || "").trim() && x.enabled !== false &&
+    (!("status" in x) || x.status === "approved") &&
+    (x.state === "approved" || (!x.state && (x.status === "approved" || x.enabled === true)));
 }
 function save(st) {
   if (store(LEARN_KEY, st) === null) throw new Error("本机保存失败，请导出备份并检查可用空间。");
@@ -1679,9 +1680,207 @@ return {derive,report,safeguards};
 
 ;
 "use strict";
+window.DengmiCore = window.DengmiCore || {};
+window.DengmiCore.transfer = function({norm,Knowledge,approved,shared}){
+  const labels={"借代":"image","意象":"image","分组":"group","谜格":"grid","错拆":"negative"};
+  const atom=/^[一-鿿]{1,8}$/u;
+  function annotation(explain){
+    const m=/(?:^|[。\n；])\s*(借代|意象|分组|谜格|错拆)[：: ]+([一-鿿]{1,8})\s*(?:→|->)\s*([一-鿿]{1,8})(?=$|[。；\n])/u.exec(explain||"");
+    if(m)return {kind:labels[m[1]],trigger:m[2],target:m[3]};
+  }
+  function valid(t,face){
+    if(!t||!atom.test(t.trigger)||!atom.test(t.target)||!face.includes(t.trigger))return false;
+    if(t.kind==="grid")return /^(卷帘|秋千|脱靴|脱帽|调尾|掉首)格$/.test(t.target);
+    if(t.kind==="group")return /^去(首|尾|首尾)$/.test(t.target);
+    return t.kind==="negative"||t.kind==="image";
+  }
+  function hints(p,st,exclude){
+    if(!st.enabled)return [];
+    const face=norm(p.face),cat=norm(p.cat),groups=new Map(),seen=new Set();
+    const locked=Knowledge.gridOf(p)||/格/.test((p.hint||"")+(p.cat||""));
+    function collect(row,local){
+      if(!row || (local?(row.feedbackVersion!==4||row.verdict!=="wrong"||row.conflict||row.revised||row.learningPaused):!approved(row)))return;
+      const f=norm(row.face),answer=norm(local?row.corrected:row.answer);
+      if(!cat||cat!==norm(row.cat)||!f||!answer||f===face||seen.has(f))return;
+      seen.add(f);
+      const t=local?annotation(row.correctionExplain):row.transfer||annotation(row.explain);
+      if(!valid(t,f)||!face.includes(t.trigger)||locked)return;
+      const key=t.kind+"/"+t.trigger;
+      if(!groups.has(key))groups.set(key,{...t,answers:new Set(),conflict:false});
+      const g=groups.get(key);
+      if(g.target!==t.target)g.conflict=true;
+      g.answers.add(answer);
+    }
+    for(const row of shared())if(!exclude||row.batch!==exclude)collect(row,false);
+    for(const row of st.log||[])collect(row,true);
+    const out=[];
+    const grids=new Set([...groups.values()].filter(g=>g.kind==="grid").map(g=>g.target));
+    for(const g of groups.values()){
+      const {kind,trigger:x,target:y,answers,conflict}=g;
+      if(conflict||answers.size<(kind==="grid"?3:2))continue;
+      if(kind==="grid"){
+        if(grids.size!==1||!/倒|逆|翻|反|回|转|换|颠|脱|去|掉/.test(x))continue;
+        out.push("遇「"+x+"」可试"+y+"，须按字数与变读核验");
+      }else if(kind==="group"){
+        const m=new RegExp(x+"([一-鿿]{2,5}?)(?:之|的)?(?:头尾|首尾|头|首|尾|末)?(?:合成|重组|化)?$").exec(face);
+        if(m && !(/尾|末/.test(face)&&y==="去首") && !(/头|首/.test(face)&&y==="去尾"))
+          out.push("试对「"+m[1]+"」逐字"+y+"，组外字保留");
+      }else if(kind==="negative")out.push("「"+x+"」曾误拆成「"+y+"」，重查部件来源");
+      else out.push("「"+x+"」可借指「"+y+"」，用余面反证");
+    }
+    return out.slice(0,2);
+  }
+  return {annotation,hints,valid};
+};
+
+;
+"use strict";
+window.DengmiCore = window.DengmiCore || {};
+window.DengmiCore.feedback = function({learnLocal,thinkLoad,downloadJson,Transfer}){
+  const schema="dengmi-learning-corpus-1", url="https://github.com/guohs1/xihan-dengmi/issues/new";
+  const unsafe=/[\x00-\x1f<>\x7f\x60\u202a-\u202e\u2066-\u2069]|:\/\/|@|sk-[a-z0-9_-]{8}|(?:gh[pousr]_|github_pat_)|bearer\s|api[_ -]?key/i;
+  const key=s=>s.normalize("NFKC").replace(/[\s\p{P}\p{Z}]/gu,"");
+  const label=x=>/[格]/.test(x.cat+(x.hint||""))?"谜格":/成语/.test(x.cat)?"成语":
+    /打一字|单字|少笔|^字$/.test(x.cat)?"字谜":/人名|地名|作家|学家|名人|专名/.test(x.cat)?"专名":"其他";
+  const types=["错拆","漏扣","字数","谜格","谐音","别解","类别","面底相犯","笔画","知识缺失"];
+  function project(x){
+    const {face,cat,answer}=x;
+    const explain=typeof x.explain==="string"?x.explain.replace(/\r?\n/g,"；"):"";
+    if(![face,cat,answer,explain].every((v,i)=>typeof v==="string"&&(i===3||key(v))&&
+        v.length<=[120,60,80,900][i]&&!unsafe.test(v)))return;
+    const err=JSON.stringify([x.errorTypes,x.tags,x.errorTags]);
+    const errorTags=types.filter(t=>err.includes(t)).slice(0,8);
+    if(!errorTags.length)errorTags.push(/拆|部件|字形/.test(err)?"错拆":"待归因");
+    const methods=(Array.isArray(x.methods)?x.methods:[]).filter(m=>typeof m==="string"&&/^m(0[1-9]|[1-3]\d|40)$/.test(m)).slice(0,8);
+    const transfer=Transfer.annotation(explain);
+    return {face,cat,answer,explain,methods,source:"用户纠错",state:"pending",status:"pending",enabled:false,
+      typeTags:[x.typeTags?.[0]==="谜格"?"谜格":label(x)],errorTags,...(Transfer.valid(transfer,face)?{transfer}:{})};
+  }
+  const pack=items=>({schema,items});
+  function issue(x){
+    const row=project(x);
+    if(!row||row.explain.trim().length<4)return "";
+    const body="请核验谜底、解析和迁移范围。仅在有权公开时提交。\n~~~json\n"+JSON.stringify(pack([row]))+"\n~~~";
+    const link=url+"?"+new URLSearchParams({title:"[待审语料] "+row.typeTags[0]+" "+row.face.slice(0,40),labels:"corpus-pending",body});
+    return link.length<=6500?link:"";
+  }
+
+  // Short transactions survive the 300-entry solve log. Never store model replies or settings.
+  const memory=new Map();
+  function db(action){
+    return new Promise((resolve,reject)=>{
+      const open=indexedDB.open("dengmi-review-v1",1);
+      open.onupgradeneeded=()=>open.result.createObjectStore("queue");
+      open.onerror=open.onblocked=()=>reject(Error("无法存档"));
+      open.onsuccess=()=>{
+        const db=open.result,tx=db.transaction("queue","readwrite"),req=action(tx.objectStore("queue"));
+        tx.oncomplete=()=>resolve(req.result);
+        tx.onabort=()=>reject(tx.error);
+        db.close();
+      };
+    });
+  }
+  let lock;
+  async function allowed(row){
+    if(!row)return false;
+    lock??=fetch("learn/holdout.json",{cache:"no-cache"}).then(r=>{
+      if(!r.ok)throw Error();
+      return r.json();
+    }).catch(()=>{lock=null;throw Error()});
+    const manifest=await lock;
+    if(Object.keys(manifest).length<150)throw Error();
+    const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(key(row.face)));
+    return !(Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("") in manifest);
+  }
+  async function archive(x,anchor){
+    const row=project(x),node=anchor&&document.getElementById(anchor);
+    if(node){node.replaceChildren();node.dataset.current=JSON.stringify(row)}
+    const state=learnLocal();
+    if(!row||!state.enabled||state.grow===false)return;
+    const id=key(row.face);
+    memory.set(id,row);
+    try{await db(s=>s.put(row,id));memory.delete(id)}
+    catch{if(node)node.textContent="待审队列存储受限，请及时导出。"}
+    if(node){
+      try{
+        if(!await allowed(row)||node.dataset.current!==JSON.stringify(row))return;
+        const link=issue(row);
+        if(link){
+          const a=document.createElement("a");
+          Object.assign(a,{href:link,target:"_blank",rel:"noopener noreferrer",textContent:"预填 GitHub Issue（内容会发往 GitHub，核对后再公开提交）"});
+          node.append(a);
+        }else node.append("请到经验库补齐解析或导出待审文件。");
+      }catch{node.append("暂无法检查隔离清单，恢复联网后可在经验库复查。")}
+    }
+    if(document.getElementById("reviewPick"))bind();
+  }
+  function panel(){
+    return '<details class="notice" id="reviewBox"><summary>贡献公共知识库 · 待审队列</summary>'+
+      '<p>仅本机存档。清空解题记录不会清空独立队列。只贡献有权分享的内容。打开预填链接会把下方一题发给 GitHub，提交后可能公开。</p>'+
+      '<p id="reviewInfo"></p><select id="reviewPick" aria-label="待审题目" style="max-width:100%"></select>'+
+      '<p><label>人工核实的解析<textarea rows="3" id="reviewExplain"></textarea></label>'+
+      '<label>错误归因 <select id="reviewTag">'+["待归因",...types].map(t=>"<option>"+t+"</option>").join("")+'</select></label></p>'+
+      '<p class="meta">可在解析末尾另起一句标注，如「借代：鸿雁→书信」「分组：各去→去首」「谜格：倒读→秋千格」「错拆：明→日口」。</p>'+
+      '<pre id="reviewPreview" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>'+
+      '<div class="btnrow"><a id="reviewIssue" target="_blank" rel="noopener noreferrer"></a>'+
+      '<button type="button" class="btn plain" id="reviewExport" disabled>导出全部待审 corpus.json</button>'+
+      '<button type="button" class="btn plain" id="reviewClear">清空独立队列</button></div></details>';
+  }
+  async function bind(){
+    const $=id=>document.getElementById("review"+id);
+    const pick=$("Pick"),info=$("Info"),link=$("Issue");
+    if(!pick||!pick.replaceChildren)return;
+    const box=$("Box");
+    if(!box.open){box.ontoggle=()=>{if(box.open){box.ontoggle=null;bind()}};return}
+    const st=learnLocal(),rows=new Map();
+    let note="",blocked=0;
+    const add=x=>{const row=project(x);if(row)rows.set(key(row.face),row);else blocked++};
+    for(const x of [...st.log].reverse())if(x?.verdict==="wrong"&&x.corrected&&!x.conflict)
+      add({...x,answer:x.corrected,explain:x.correctionExplain||""});
+    for(const x of [...thinkLoad()].reverse())if(x?.correctAnswer&&x.explainSource==="用户解析")
+      add({...x,answer:x.correctAnswer,explain:x.correctExplain});
+    for(const x of st.items)if(x?.face&&x.answer&&!rows.get(key(String(x.face)))?.explain)add(x);
+    try{for(const x of await db(s=>s.getAll()))add(x)}catch{note="存储受限，请先导出。"}
+    for(const x of memory.values())add(x);
+    $("Clear").onclick=async()=>{
+      if(!confirm("仅清空独立队列？个人题库、思考和记录中的条目仍会显示。"))return;
+      try{await db(s=>s.clear());memory.clear();bind()}catch{info.textContent="清空失败"}
+    };
+    let list=[];
+    try{
+      for(const row of rows.values())if(await allowed(row))list.push(row);else blocked++;
+    }catch{info.textContent="无法验证隔离清单，暂不开放贡献。";return}
+    if(pick!==$("Pick"))return;
+    pick.replaceChildren();
+    list.forEach((x,i)=>pick.append(new Option(x.face+" · "+x.cat,i)));
+    info.textContent=note+"可导出 "+list.length+" 条，已排除隔离题、格式异常或疑似敏感记录 "+blocked+" 条。编辑只作用于本次导出。";
+    const edit=()=>{
+      const i=+pick.value,x=list[i];
+      const row=x&&project({...x,explain:$("Explain").value.trim().replace(/\r?\n/g,"；"),errorTags:[$("Tag").value]});
+      $("Export").disabled=!row;
+      if(row)list[i]=row;
+      $("Preview").textContent=row?JSON.stringify(pack([row]),null,2):"无可用条目，或内容敏感、过长。";
+      link.removeAttribute("href");
+      const href=row&&issue(row);
+      if(href)link.href=href;
+      link.textContent=href?"预填 GitHub Issue":"解析至少四字，长文请导出文件。";
+    };
+    pick.onchange=()=>{
+      const x=list[+pick.value];
+      $("Explain").value=x?.explain||"";$("Tag").value=x?.errorTags[0]||"待归因";edit();
+    };
+    $("Explain").oninput=$("Tag").onchange=edit;
+    $("Export").onclick=()=>downloadJson(pack(list),"corpus.pending.json");
+    pick.onchange();
+  }
+  return {project,issue,pack,archive,panel,bind};
+};
+
+;
+"use strict";
 /* 溪寒灯谜 · retriever */
 window.DengmiCore = window.DengmiCore || {};
-window.DengmiCore.retriever = function ({Knowledge,Coach,norm,getMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive}) {
+window.DengmiCore.retriever = function ({Transfer,Knowledge,Coach,norm,getMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive}) {
 function dictHits(p, extra) {
   if (!p.cat || !/离合|拆字|增损|拼合/.test(p.hint||"") || Knowledge.gridOf(p)) return "";
   const map=getMap(), face=norm(p.face), n=Coach.lengthOf(p.cat);
@@ -1711,6 +1910,7 @@ function dictHits(p, extra) {
 }
 
 function assistance(p,ctx,local,mode) {
+  if(ctx?.retrievalOff)return {blocks:[],rules:[]};
   const blocks=[], rules=[], full=mode==="auto";
   const map=getMap(), f=norm(p.face);
   const state=full && learnLocal();
@@ -1727,6 +1927,8 @@ function assistance(p,ctx,local,mode) {
   }
   if (full) {
     if (enabled) {
+      const hints=Transfer.hints(p,state,ctx?.excludeBatch);
+      if(hints.length)add("跨题规律，须核实",hints.join("；"),90);
       if(glyph&&!/谐音|用典|会意|象形/.test(p.hint||"")){
         const guard=Adaptive.safeguards(state,p)[0];
         if(guard)add("已确认错例归纳",guard.text,60);
@@ -1956,7 +2158,7 @@ async function rounds({cfg,p,ctx,local,mode="auto",deep=false,signal,onDelta},se
     const grade=Evidence.grade(r,p,solveIssues,proof);
     Object.assign(entry,{answer:r.answer,decision:r.decision,...grade});
     if(!round)trace.first=r.answer;
-    if(mode==="auto" && (!trace.discovery || trace.discovery.state==="empty")){
+    if(!ctx?.retrievalOff && mode==="auto" && (!trace.discovery || trace.discovery.state==="empty")){
       const discovery=await Research.check({p,answer:r.answer,need:entry.submitted?.need,extra:ctx?.extra,allowed,signal});
       if(signal?.aborted)throw Error("已取消");
       if(discovery)trace.discovery={...discovery,round:round+1,summary:Research.summary(discovery)};
@@ -2069,7 +2271,7 @@ return {localPanel,controls,tracePanel,progress,discoveries};
 };
 
 ;
-/* 溪寒灯谜 v4.2.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v4.3.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -2150,10 +2352,10 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "4.2.0";
+var VER = "4.3.0";
 /* 缓存拆版（v2.12.3）：题库分片用数据自己的版本，不随 app 升版失效；
-   重建大题库（build_bigdata）时同步升 DATA_VER，重建经验库（build_learning）时升 LEARN_VER */
-var DATA_VER = "2.1.0", LEARN_VER = "4.0.1";
+   重建大题库（build_bigdata）时同步升 DATA_VER，经验库网络优先 */
+var DATA_VER = "2.1.0", LEARN_VER = "4.3.0";
 /* 知识库清理（v2.13.0）：字谜27415+歇后语14032移出默认解谜流程、独立归档（题库页仍可浏览）；
    例谜无解析1068条已物理删除（备份保留）；内置经验32条待重新审核不注入；个人纠错完整保留。
    以下为注入门控：对应表/知识单元/方法/部件只让高价值、明确触发的条目进解谜流程。 */
@@ -2728,6 +2930,7 @@ function runReflect(o) {
       errorPoint: refl.errorPoint, missedClue: refl.missedClue, keyInsight: refl.keyInsight,
       rule: refl.rule, strategy: refl.strategy, methods: refl.methods,
       provider: o.cfg.provider || "", model: o.cfg.model || "", modelKey: modelKey });
+    if(o.exp)Feedback.archive({...o.p,answer:o.ans,explain:o.exp,methods:refl.methods,tags:[refl.errorPoint]});
     if (o.thinkId) thinkMarkReflected(o.thinkId, { correctAnswer: o.ans,
       correctExplain: o.exp || refl.derivedExplain || "", explainSource:saved.explainSource, doubt: refl.doubt || "",
       reflectModelKey: modelKey });
@@ -3972,6 +4175,7 @@ if (teach) teach.onclick=function(){
     const first=local[0]?.answer||"";
     solveLogAdd({source:"local",face:p.face,cat:p.cat,hint:p.hint,answer:first,
       corrected:ans,verdict:first===ans?"right":"wrong",feedbackVersion:4});
+    if(first!==ans)Feedback.archive({...p,answer:ans,explain:''});
     const rules=Adaptive.derive(learnLocal(),_hanziMap);
     status.textContent="已记录正解「"+ans+"」。当前可迁移规律 "+rules.filter(r=>r.active).length+" 条，下一题生效。";
   } catch(e) { status.textContent=e.message; }
@@ -4006,7 +4210,9 @@ var {SOLVE_SYSTEM_PROMPT,SOLVE_FORMAT}=Prompt;
 var Hanzi=Core.hanzi({Knowledge,Coach,norm,strokeNeedOf});
 var Evidence=Core.evidence({Coach,Hanzi,norm,getMap:()=>_hanziMap});
 var Adaptive=Core.adaptive({Hanzi,norm,strokeNeedOf});
-var Retriever=Core.retriever({Knowledge,Coach,norm,getMap:()=>_hanziMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive});
+var Transfer=Core.transfer({norm,Knowledge,approved:Storage.approved,shared:()=>_learnCorpus||[]});
+var Feedback=Core.feedback({learnLocal,thinkLoad,downloadJson,Transfer});
+var Retriever=Core.retriever({Transfer,Knowledge,Coach,norm,getMap:()=>_hanziMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive});
 var dictHits=Retriever.dictHits;
 var Solver=Core.solver({Research,Prompt,Retriever,Evidence,callLLMJSON,solveIssues,thinkBegin,thinkFinish});
 var Panels=Core.panels({esc,Adaptive,Hanzi,Research});
@@ -4133,7 +4339,7 @@ ocrMiniHtml("正解/解析截图拖进来、点进上面输入框粘贴截图、
 '<label class="meta"><input type="checkbox" id="correctToBank" checked> 同时把正确答案与解析存进我的题库</label>' +
 '<div class="btnrow" style="margin:8px 0 0"><button class="btn" id="saveCorrect">告诉它并二次反思</button>' +
 '<button class="btn plain" id="saveCorrectOnly">只存正解，不反思</button></div>' +
-'<div id="reflectOut"></div><div class="feedback" id="correctFb"></div>';
+'<div id="reflectOut"></div><div class="feedback" id="correctFb"></div><div id="contributeNow"></div>';
 bindEntryPaste(["correctAns", "correctNote"].map(function (id) {
   return el(id); }), function (parsed) {
   if (parsed.answer) el("correctAns").value = parsed.answer;
@@ -4158,7 +4364,8 @@ if (v.errors.length) {
   setFb(fb2, "bad", (norm(ans)?"已保留给底，暂不学习。":"") + v.errors.join("；"));
   return;
 }
-solveLogVerdict(rec.id,"wrong",{revised:!!followRounds.length,tags:cur.errs.concat(["用户判定错误"]),corrected:ans});
+solveLogVerdict(rec.id,"wrong",{revised:!!followRounds.length,tags:cur.errs.concat(["用户判定错误"]),corrected:ans,correctionExplain:exp});
+Feedback.archive({...draft,hint:p.hint,tags:cur.errs,errorTypes:rec.errorTypes},"contributeNow");
 var bankNote="";
 if(toBank){
   var res = learnAdd([{ face: p.face, cat: p.cat, answer: ans, explain: exp, source: "用户纠错" }], "verdict", true);
@@ -4919,9 +5126,10 @@ function viewLearn() {
     '<div class="btnrow"><button class="btn plain" type="button" id="learnBackupPreviewBtn">解析并预览</button></div></div>' +
     '<div id="learnRestoreBox"></div>' +
 
-    '<h3>经验包（贡献全站经验库）</h3>' +
+    Feedback.panel() +
+    '<h3>个人经验包</h3>' +
     '<p class="meta">经验包只含条目（面/目/底/方法/解析），格式与 <code>learn/corpus.json</code> 的 items 兼容。' +
-    "导入只进本机题库；要全站共享需并入 corpus 后运行 <code>python3 build_learning.py</code> 并升版本发布。</p>" +
+    "导入只进本机题库；全站共享请使用上方待审队列。</p>" +
     '<div class="btnrow"><button class="btn plain" type="button" id="learnExport">导出经验包</button>' +
     '<button class="btn plain" type="button" id="learnImportBtn">导入经验包文件</button>' +
     '<input type="file" id="learnFile" accept=".json,application/json" hidden></div>' +
@@ -5135,6 +5343,7 @@ function viewLearn() {
     };
     r.readAsText(f);
   };
+  Feedback.bind();
   el("learnExport").onclick = function () {
     var pack = learnPack();
     downloadJson(pack, "dengmi-learning-pack.json");
@@ -5718,6 +5927,7 @@ function viewThink(qs) {
     "规律按模型存入经验库，下次审核启用后参与同类题检索。列表每条直接显示<b>它答了什么</b>：" +
     "已核对的标 <b>✓答对/✗答错→正解</b>，没核对的标待反思；展开后答案与解析置顶、思考过程在后。" +
     "已反思的原记录<b>不会自动删除</b>，想清理时点该条的删除按钮，或用下方「清理已反思记录」批量删（会先确认条数）。</p>" +
+    Feedback.panel() +
     '<div class="notice" id="thinkPendingBar">待反思 <b id="thinkPendingCount">' + pendingAll +
     "</b> 条" + (filter ? "（当前筛选内 " + pendingShown + " 条）" : "") +
     '　<label class="meta"><input type="checkbox" id="thinkBatchBank" checked> 反思时同时把正解存进我的题库</label>' +
@@ -5809,6 +6019,7 @@ function viewThink(qs) {
     location.hash = "#/think" + (sel.value ? "?model=" + encodeURIComponent(sel.value) : "");
   };
   function byId(id) { return list.filter(function (r) { return r.id === id; })[0]; }
+  Feedback.bind();
   var ea = el("thinkExportAll");
   if (ea) ea.onclick = function () {
     downloadMD(thinkFileName(filter || "全部模型"), thinkAllMD(shown));
@@ -6399,7 +6610,7 @@ function route() {
 window.addEventListener("hashchange", route);
 /* 自学习内核对外接口：页面内部使用，也便于脚本化导入经验包与自测 */
 window.DengmiLearn = {
-  v4:{Research,Knowledge,Hanzi,Evidence,Adaptive,Prompt,Retriever,Solver,loadHanzi,loadExtra,solveIssues,parseFinal},
+  v4:{Feedback,Transfer,Research,Knowledge,Hanzi,Evidence,Adaptive,Prompt,Retriever,Solver,loadHanzi,loadExtra,solveIssues,parseFinal},
   parseEntry: parseEntry, inferMethods: inferMethods, extractSteps: extractSteps,
   validate: validateLearnEntry, add: learnAdd, update: learnUpdate, model: learnModel, hint: learnHint,
   build: buildLearnModel, replay: replayAccuracy, pack: learnPack,

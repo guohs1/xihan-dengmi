@@ -18,8 +18,9 @@ function learnLocal() {
 
 // Old backups/imports default to pending. A disabled record always stays out.
 function approved(x) {
-  return !!x && !!String(x.explain || "").trim() && x.enabled !== false &&
-    (x.state === "approved" || (!x.state && x.enabled === true));
+  return !!x && typeof x === "object" && !!String(x.explain || "").trim() && x.enabled !== false &&
+    (!("status" in x) || x.status === "approved") &&
+    (x.state === "approved" || (!x.state && (x.status === "approved" || x.enabled === true)));
 }
 function save(st) {
   if (store(LEARN_KEY, st) === null) throw new Error("本机保存失败，请导出备份并检查可用空间。");

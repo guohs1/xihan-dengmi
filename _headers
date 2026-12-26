@@ -1,3 +1,11 @@
-# 带 ?v= 版本号的题库分片长缓存（升数据版本即换 URL）；HTML 不在此列，保持短缓存防卡旧版
-/data/*
+# 只有随 DATA_VER 更新的分片采用长期缓存。
+/data/hanzi-*
   Cache-Control: public, max-age=31536000, immutable
+/data/riddles-*
+  Cache-Control: public, max-age=31536000, immutable
+/data/xiehouyu-*
+  Cache-Control: public, max-age=31536000, immutable
+/data/learning.json
+  Cache-Control: no-cache, must-revalidate
+/learn/holdout.json
+  Cache-Control: no-cache, must-revalidate
