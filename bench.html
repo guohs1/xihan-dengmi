@@ -91,7 +91,7 @@ const used=()=>Math.max(0,...[base,base+"_pair",base+"_gold",base+"_rules"].map(
  return r?r.past+r.calls.length:0;
 }));
 async function corpus(batch){
- const res=await fetch("data/learning.json?v=4.3.0",{cache:"no-cache"});
+ const res=await fetch("data/learning.json?v=4.3.1",{cache:"no-cache"});
  if(!res.ok)throw Error("经验库不可用");
  const data=await res.json();
  if(batch&&!data.items.some(x=>x.batch===batch&&x.enabled&&x.state==="approved"&&x.transfer))throw Error("没有该批已发布的迁移标注");
@@ -214,7 +214,7 @@ async function start(lock){
  if(gold&&await corpus(log.batch)!==log.snapshot)throw Error("经验库已变化，禁止混合评测");
  log.past=Math.max(log.past,used()-log.calls.length);
  check();stop=false;running=true;show();report("正在准备第一题");
- worker=new Worker("bench-worker.js?v=5");
+ worker=new Worker("bench-worker.js?v=6");
  for(let i=0;i<log.list.length;i++){
   const [face,cat,hint,expected]=log.list[i];
   for(let j=0;j<modes.length;j++){

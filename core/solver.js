@@ -57,7 +57,7 @@ async function rounds({cfg,p,ctx,local,mode="auto",deep=false,signal,onDelta},se
     const start=session.requestCount;
     try {
       r=await callLLMJSON(cfg,messages,32768,interrupted?undefined:onDelta,{
-        requireSteps:true,face:p.face,cat:p.cat,hint:p.hint,signal,pool,single:true,session,
+        requireSteps:true,relay:!!onDelta,face:p.face,cat:p.cat,hint:p.hint,signal,pool,single:true,session,
         onProof:value=>{proof=value},
         onParsed:obj=>{
           if(JSON.stringify(obj).length<=12000)entry.submitted=obj;

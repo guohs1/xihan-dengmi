@@ -1,6 +1,8 @@
-# 溪寒灯谜 v4.3.0
+# 溪寒灯谜 v4.3.1
 
 [v4.3 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-feedback-be9ad8ee) · [v4.2 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-autolearn-b979bc9e) · [知识库接入前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-knowledge-229d9d6a) · [v4.1 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-v4.1-20261226)
+
+v4.3.1 智能作答走代理时，站点先返回连接确认，每 10 秒发送保活注释。上游响应头、首个数据分片或完整 JSON 各限 120 秒，数据分片间隔限 90 秒，单次总时限 240 秒。保活不增加模型请求，无法延长上游自己的网关时限。收到 504、524、408、502 或 503 时不自动重发。需同时发布前端与 _worker.js。
 
 v4.3 支持待审语料回流、跨题迁移和私有题单配对评测。贡献者先预览并提交，维护者核验后通过 PR 发布。不会自动上传浏览器记录。详见下方「公共经验审核」。
 

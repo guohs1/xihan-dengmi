@@ -19,6 +19,7 @@ commands = [
     "node eval_learning.mjs",
     "node eval_learning.mjs --research",
     "node eval_feedback.mjs",
+    "node eval_timeout.mjs",
     "node eval_bench.mjs",
 ]
 if __name__ == "__main__":
