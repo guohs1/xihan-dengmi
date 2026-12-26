@@ -9,11 +9,12 @@
 推断：methods 留空的条目，由前端学习内核从解析文本自动推断（这里只做字段归一）。
 """
 import json, pathlib, re, sys, datetime
+from check_holdout import guard
 
 ROOT = pathlib.Path(__file__).parent
 SRC = ROOT / "learn" / "corpus.json"
 OUT = ROOT / "data" / "learning.json"
-VERSION = "4.0.0"
+VERSION = "4.3.0"
 
 PUNCT = r"[\s，。、·・；：！？,.!?;:\"'“”‘’（）()《》〈〉「」『』]"
 
@@ -75,6 +76,7 @@ def main():
         if not face or not answer:
             skipped.append(f"{label} 缺谜面或谜底")
             continue
+        guard(face)
         key = (norm(face), norm(cat))
         if key in seen:
             skipped.append(f"{label} 重复（同面同目）")
@@ -91,11 +93,14 @@ def main():
         if not explain:
             warned.append(f"{label} 无解析，只能作相似例，无法提供扣合经验")
         seen.add(key)
-        state = it.get("state") or ("approved" if it.get("enabled") is True else "pending")
+        state = it.get("state") or it.get("status") or ("approved" if it.get("enabled") is True else "pending")
+        if "status" in it and it["status"] != state:
+            state = "pending"
         if state not in ("approved", "pending", "disabled", "rejected"):
             state = "pending"
         items.append({
-            "state": state,
+            "state": state, "status": state,
+            **{k: it[k] for k in ("typeTags", "errorTags", "batch", "transfer") if k in it},
             "enabled": bool(explain and state == "approved" and it.get("enabled") is not False),
             "id": f"L{len(items) + 1:03d}",
             "face": face,
@@ -123,6 +128,11 @@ def main():
         "items": items,
         "stats": {"methods": hist_m, "cats": hist_c, "sources": hist_s},
     }
+    if "--check" in sys.argv:
+        old = json.loads(OUT.read_text(encoding="utf8"))
+        if skipped or dict(old, built=data["built"]) != data:
+            raise ValueError("语料重复、格式错误或需重新生成 data/learning.json")
+        return data
     OUT.parent.mkdir(parents=True, exist_ok=True)
     import tempfile
     with tempfile.NamedTemporaryFile("w", dir=OUT.parent, delete=False, encoding="utf-8") as tmp:

@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v4.2.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v4.3.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -79,10 +79,10 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "4.2.0";
+var VER = "4.3.0";
 /* 缓存拆版（v2.12.3）：题库分片用数据自己的版本，不随 app 升版失效；
-   重建大题库（build_bigdata）时同步升 DATA_VER，重建经验库（build_learning）时升 LEARN_VER */
-var DATA_VER = "2.1.0", LEARN_VER = "4.0.1";
+   重建大题库（build_bigdata）时同步升 DATA_VER，经验库网络优先 */
+var DATA_VER = "2.1.0", LEARN_VER = "4.3.0";
 /* 知识库清理（v2.13.0）：字谜27415+歇后语14032移出默认解谜流程、独立归档（题库页仍可浏览）；
    例谜无解析1068条已物理删除（备份保留）；内置经验32条待重新审核不注入；个人纠错完整保留。
    以下为注入门控：对应表/知识单元/方法/部件只让高价值、明确触发的条目进解谜流程。 */
@@ -657,6 +657,7 @@ function runReflect(o) {
       errorPoint: refl.errorPoint, missedClue: refl.missedClue, keyInsight: refl.keyInsight,
       rule: refl.rule, strategy: refl.strategy, methods: refl.methods,
       provider: o.cfg.provider || "", model: o.cfg.model || "", modelKey: modelKey });
+    if(o.exp)Feedback.archive({...o.p,answer:o.ans,explain:o.exp,methods:refl.methods,tags:[refl.errorPoint]});
     if (o.thinkId) thinkMarkReflected(o.thinkId, { correctAnswer: o.ans,
       correctExplain: o.exp || refl.derivedExplain || "", explainSource:saved.explainSource, doubt: refl.doubt || "",
       reflectModelKey: modelKey });
@@ -1901,6 +1902,7 @@ if (teach) teach.onclick=function(){
     const first=local[0]?.answer||"";
     solveLogAdd({source:"local",face:p.face,cat:p.cat,hint:p.hint,answer:first,
       corrected:ans,verdict:first===ans?"right":"wrong",feedbackVersion:4});
+    if(first!==ans)Feedback.archive({...p,answer:ans,explain:''});
     const rules=Adaptive.derive(learnLocal(),_hanziMap);
     status.textContent="已记录正解「"+ans+"」。当前可迁移规律 "+rules.filter(r=>r.active).length+" 条，下一题生效。";
   } catch(e) { status.textContent=e.message; }
@@ -1935,7 +1937,9 @@ var {SOLVE_SYSTEM_PROMPT,SOLVE_FORMAT}=Prompt;
 var Hanzi=Core.hanzi({Knowledge,Coach,norm,strokeNeedOf});
 var Evidence=Core.evidence({Coach,Hanzi,norm,getMap:()=>_hanziMap});
 var Adaptive=Core.adaptive({Hanzi,norm,strokeNeedOf});
-var Retriever=Core.retriever({Knowledge,Coach,norm,getMap:()=>_hanziMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive});
+var Transfer=Core.transfer({norm,Knowledge,approved:Storage.approved,shared:()=>_learnCorpus||[]});
+var Feedback=Core.feedback({learnLocal,thinkLoad,downloadJson,Transfer});
+var Retriever=Core.retriever({Transfer,Knowledge,Coach,norm,getMap:()=>_hanziMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive});
 var dictHits=Retriever.dictHits;
 var Solver=Core.solver({Research,Prompt,Retriever,Evidence,callLLMJSON,solveIssues,thinkBegin,thinkFinish});
 var Panels=Core.panels({esc,Adaptive,Hanzi,Research});
@@ -2062,7 +2066,7 @@ ocrMiniHtml("正解/解析截图拖进来、点进上面输入框粘贴截图、
 '<label class="meta"><input type="checkbox" id="correctToBank" checked> 同时把正确答案与解析存进我的题库</label>' +
 '<div class="btnrow" style="margin:8px 0 0"><button class="btn" id="saveCorrect">告诉它并二次反思</button>' +
 '<button class="btn plain" id="saveCorrectOnly">只存正解，不反思</button></div>' +
-'<div id="reflectOut"></div><div class="feedback" id="correctFb"></div>';
+'<div id="reflectOut"></div><div class="feedback" id="correctFb"></div><div id="contributeNow"></div>';
 bindEntryPaste(["correctAns", "correctNote"].map(function (id) {
   return el(id); }), function (parsed) {
   if (parsed.answer) el("correctAns").value = parsed.answer;
@@ -2087,7 +2091,8 @@ if (v.errors.length) {
   setFb(fb2, "bad", (norm(ans)?"已保留给底，暂不学习。":"") + v.errors.join("；"));
   return;
 }
-solveLogVerdict(rec.id,"wrong",{revised:!!followRounds.length,tags:cur.errs.concat(["用户判定错误"]),corrected:ans});
+solveLogVerdict(rec.id,"wrong",{revised:!!followRounds.length,tags:cur.errs.concat(["用户判定错误"]),corrected:ans,correctionExplain:exp});
+Feedback.archive({...draft,hint:p.hint,tags:cur.errs,errorTypes:rec.errorTypes},"contributeNow");
 var bankNote="";
 if(toBank){
   var res = learnAdd([{ face: p.face, cat: p.cat, answer: ans, explain: exp, source: "用户纠错" }], "verdict", true);
@@ -2848,9 +2853,10 @@ function viewLearn() {
     '<div class="btnrow"><button class="btn plain" type="button" id="learnBackupPreviewBtn">解析并预览</button></div></div>' +
     '<div id="learnRestoreBox"></div>' +
 
-    '<h3>经验包（贡献全站经验库）</h3>' +
+    Feedback.panel() +
+    '<h3>个人经验包</h3>' +
     '<p class="meta">经验包只含条目（面/目/底/方法/解析），格式与 <code>learn/corpus.json</code> 的 items 兼容。' +
-    "导入只进本机题库；要全站共享需并入 corpus 后运行 <code>python3 build_learning.py</code> 并升版本发布。</p>" +
+    "导入只进本机题库；全站共享请使用上方待审队列。</p>" +
     '<div class="btnrow"><button class="btn plain" type="button" id="learnExport">导出经验包</button>' +
     '<button class="btn plain" type="button" id="learnImportBtn">导入经验包文件</button>' +
     '<input type="file" id="learnFile" accept=".json,application/json" hidden></div>' +
@@ -3064,6 +3070,7 @@ function viewLearn() {
     };
     r.readAsText(f);
   };
+  Feedback.bind();
   el("learnExport").onclick = function () {
     var pack = learnPack();
     downloadJson(pack, "dengmi-learning-pack.json");
@@ -3647,6 +3654,7 @@ function viewThink(qs) {
     "规律按模型存入经验库，下次审核启用后参与同类题检索。列表每条直接显示<b>它答了什么</b>：" +
     "已核对的标 <b>✓答对/✗答错→正解</b>，没核对的标待反思；展开后答案与解析置顶、思考过程在后。" +
     "已反思的原记录<b>不会自动删除</b>，想清理时点该条的删除按钮，或用下方「清理已反思记录」批量删（会先确认条数）。</p>" +
+    Feedback.panel() +
     '<div class="notice" id="thinkPendingBar">待反思 <b id="thinkPendingCount">' + pendingAll +
     "</b> 条" + (filter ? "（当前筛选内 " + pendingShown + " 条）" : "") +
     '　<label class="meta"><input type="checkbox" id="thinkBatchBank" checked> 反思时同时把正解存进我的题库</label>' +
@@ -3738,6 +3746,7 @@ function viewThink(qs) {
     location.hash = "#/think" + (sel.value ? "?model=" + encodeURIComponent(sel.value) : "");
   };
   function byId(id) { return list.filter(function (r) { return r.id === id; })[0]; }
+  Feedback.bind();
   var ea = el("thinkExportAll");
   if (ea) ea.onclick = function () {
     downloadMD(thinkFileName(filter || "全部模型"), thinkAllMD(shown));
@@ -4328,7 +4337,7 @@ function route() {
 window.addEventListener("hashchange", route);
 /* 自学习内核对外接口：页面内部使用，也便于脚本化导入经验包与自测 */
 window.DengmiLearn = {
-  v4:{Research,Knowledge,Hanzi,Evidence,Adaptive,Prompt,Retriever,Solver,loadHanzi,loadExtra,solveIssues,parseFinal},
+  v4:{Feedback,Transfer,Research,Knowledge,Hanzi,Evidence,Adaptive,Prompt,Retriever,Solver,loadHanzi,loadExtra,solveIssues,parseFinal},
   parseEntry: parseEntry, inferMethods: inferMethods, extractSteps: extractSteps,
   validate: validateLearnEntry, add: learnAdd, update: learnUpdate, model: learnModel, hint: learnHint,
   build: buildLearnModel, replay: replayAccuracy, pack: learnPack,

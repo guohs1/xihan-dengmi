@@ -1,6 +1,8 @@
-# 溪寒灯谜 v4.2.0
+# 溪寒灯谜 v4.3.0
 
-[v4.2 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-autolearn-b979bc9e) · [知识库接入前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-knowledge-229d9d6a) · [v4.1 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-v4.1-20261226)
+[v4.3 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-feedback-be9ad8ee) · [v4.2 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-autolearn-b979bc9e) · [知识库接入前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-knowledge-229d9d6a) · [v4.1 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-v4.1-20261226)
+
+v4.3 支持待审语料回流、跨题迁移和私有题单配对评测。贡献者先预览并提交，维护者核验后通过 PR 发布。不会自动上传浏览器记录。详见下方「公共经验审核」。
 
 v4.2 新增个人分类词积累与缺口统计。在「经验库 → 知识补充」管理。联网查证默认关闭，勾选后仅自动模式可经本站向 Wikidata 查询候选词。引证只核对结构，支持逐词停用。前端与 _worker.js 需一并发布。
 
@@ -40,21 +42,40 @@ v4.2 新增个人分类词积累与缺口统计。在「经验库 → 知识补�
 
 位置变形规则使用最近 300 条解题记录中的有效人工反馈。没有模型自行认定的正确标签，不修改模型权重。其他谜法仍可用「答错了」和二次反思，模型建议先待审，核对正例、反例后再启用。辅助复核只选最多两条短规律。不同题中模型自报采用且用户判错至少两次、错误多于正确时，自动暂停向模型提供这条规律。自报使用无法证明某条规律造成了结果变化。
 
+## 公共经验审核
+
+1. 在「经验库」或「思考复盘」展开「贡献公共知识库」。补齐人工核实的解析，核对归因及公开权限。新纠错在启用学习且未暂停时写入独立 IndexedDB 队列，解题日志仍限 300 条。关掉学习、清理队列、清浏览器数据或存储配额不足会影响留存，请定期导出。队列与个人题库、旧记录分别管理。无法恢复此前已经滚出且未另存的记录。
+2. 导出 `corpus.pending.json` 可留存全部候选，单题预填 GitHub Issue 会将该题放入 URL，可能留在浏览器历史中。不得提交敏感内容或无权分享的谜作。预填只打开表单，请检查后自行提交。标签 `corpus-pending` 需仓库预先创建且提交者有标签权限，缺标签不影响按编号审核。长内容可将单条 schema + items 用 ~~~json 围栏贴进 Issue。不要上传整份私人备份。
+3. 维护者核对题面、来源、面底、字形、解析、反例及授权。在 main 的 Actions → Prepare reviewed corpus PR 输入 Issue 编号。需启用 Actions 并允许 GitHub Actions 创建 PR。流程只读取当前仓库的一条开放 Issue，校验后在分支生成审批后的语料及 `data/learning.json`，跑离线验收再开 PR。工作流机器人开 PR 后未必触发另一条 CI，所以此处也直接跑验收。合并前复核实际 diff，任何人可在取数前更改自己的 Issue。只合并通过复审的 PR。发布包含静态文件的新版本后，联网刷新生效。撤回时在主语料设双状态 disabled、enabled=false，重新构建并提交。
+4. 无 Actions 写权限时，在新分支运行 `gh api repos/guohs1/xihan-dengmi/issues/123 | python -X utf8 review_issue.py --issue 123`（将两处 123 改成实际编号），再运行 `python -X utf8 build_learning.py` 和 `python -X utf8 offline.py`，审阅提交这两个 JSON 的变化。批量导出只用于人工筛选，每个 Issue 一题。待审片段同时写入 status/state=pending、enabled=false。两个状态冲突时不启用。
+
+### 迁移证据
+
+保留已有的字形位置规则。新规则可在人工解析末尾另起一句标注。系统提取短词对，按同谜目、触发词和规则类型聚合，禁止将长段解析作为指令。除明确的旧记录兼容外，公共来源需审核生效，个人来源需本轮版本有效且未冲突的人工纠错记录。
+
+| 标注示例 | 启用条件 |
+|---|---|
+| 借代：鸿雁→书信 | 至少两题、两种正解，当前面含触发词 |
+| 分组：各去→去首 | 至少两题，匹配 2–5 字操作组，支持去首、去尾、去首尾 |
+| 谜格：倒读→秋千格 | 至少三道不同正解、有操作词、未指定其他谜格 |
+| 错拆：明→日口 | 至少两道异题，仅提醒复查错误拆分 |
+
+同面不参与归纳，冲突目标暂停。提示只在自动模式复核时进入原有 380 字资料预算，最多两条，不把旧题答案强塞进首轮。单个 Issue 批次如 issue-123，合并多个新规律时可在审阅分支统一 batch 后重建。避免将同一例以不同写法重复作证。
+
+### 隔离评测
+
+- `learn/holdout.json` 只存规范化题面及整行指纹。私有题单请放在项目外，不能提交、导入训练或交给模型判分。指纹不防猜测，也不能可靠识别改写和同源变题，须人工分组审查。CI 校验 corpus、发布经验、站内例题、补充案例和全部分片。勿删改已冻结的指纹。
+- `node eval_bench.mjs --verify-sheet ../dengmi-gold-v1.json` 在本机核对题单和模拟判分，无真实请求。v1 共 172 题，128 道原刊题按刊载答案判分，27 道新编操作题只校验了规则，17 道新编待审题跳过。正式判断优先看原刊组，不把混合成绩作为真实准确率。
+- 在 `bench.html?stage=gold` 对比检索开关，或在 `bench.html?stage=rules` 输入已发布的批次号，仅切换该批次对迁移提示的贡献。导入私有 JSON，按题型轮转，两组交换先后，自动模式先独立解答。模型只收到解题输入和允许的辅助材料。保持代理配置相同，温度 0.25，输出上限 32768。锁定公共经验快照，变更时停止。禁止中途换站点版本。私有题单和进度保存在本机浏览器。
+- 导出报告看完整配对的首答率、最终命中率、命中且解析通过机械校验的比例、平均请求、实际 Token 和由对转错的题号。无用量记为未知。结构通过仍需人工复核。自报使用次数仅供排查。两组均可能因独立首轮已解而不触发复核。结果不等于因果证明。
+- 真实盲测由维护者主动启动，走本站代理并消耗额度。沿用同一浏览器累计 100 次限制，失败重试也计次。155 题单项完整对照至少需 310 次，当前预算只能跑子集。不要清空计数续跑。离线 CI 不使用真实密钥。
+
 ## 验收与限制
 
-用 Node 18+ 和 Python 3.9+ 在项目根目录执行，均不需要模型密钥。
+用 Node 18+ 和 Python 3.9+ 在项目根目录执行，无需模型密钥。推送和 PR 的 CI 使用同一命令。详细命令见 `offline.py`。
 
 ```sh
-node build_app.mjs --check
-node eval_knowledge.mjs
-node eval_discovery.mjs
-node eval_coach.mjs
-node eval_v4.mjs
-node eval_learning.mjs
-node eval_learning.mjs --research
-node build_worker.mjs --check
-node --check sw.js
-python -X utf8 eval_build.py
+python -X utf8 offline.py
 ```
 
 - `eval_v4.mjs` 读取真实字库，跑 16 个手写操作例、200 个由字形生成的往返用例、同题隔离、两例教学后的四个新搭配、冲突及撤销、四种作答策略和请求预算。医疗题「黄体」依赖分类词表。程序回归数据不代表自然灯谜答对率。
