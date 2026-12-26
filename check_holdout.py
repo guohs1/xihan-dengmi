@@ -40,7 +40,7 @@ def scan(obj):
 
 
 def check(partial=False):
-    if len(LOCK) < 150 or not all(re.fullmatch("[a-f0-9]{64}", h)
+    if len(LOCK) < 194 or not all(re.fullmatch("[a-f0-9]{64}", h)
                                   for pair in LOCK.items() for h in pair):
         raise ValueError("隔离清单不完整")
     js = (ROOT / "data.js").read_text(encoding="utf8")

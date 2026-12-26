@@ -54,7 +54,7 @@ async function parseGold(){
    const r=[x.face,x.cat,x.hint||"",x.answer,x.group,x.id,x.origin],k=await digest(norm(x.face));
    if(seen.has(k)||lock[k]!==await digest(JSON.stringify(r)))throw Error("题单被改动、未登记或有重复");
    seen.add(k);
-   if(x.origin==="新编待审")continue;
+   if(!["刊载","公开题"].includes(x.origin))continue;
    if(!groups.has(x.group))groups.set(x.group,[]);
    groups.get(x.group).push(r);
  }

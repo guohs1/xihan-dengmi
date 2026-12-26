@@ -42,7 +42,7 @@ console.log("Pair PASS",a.calls[0].chars,a.calls[2].chars);
 
 
 const hash=s=>createHash("sha256").update(s).digest("hex");
-const x={face:"测试甲",cat:"打一字",hint:"",group:"字谜",answer:"仅本机判分",id:"demo",origin:"规则校验"};
+const x={face:"测试甲",cat:"打一字",hint:"",group:"字谜",answer:"仅本机判分",id:"demo",origin:"公开题"};
 const lock={[hash(x.face)]:hash(JSON.stringify([x.face,x.cat,x.hint,x.answer,x.group,x.id,x.origin]))};
 const pastCalls=calls;
 let privatePath=process.argv.indexOf("--verify-sheet");
@@ -57,7 +57,7 @@ if(privatePath>=0){
  els.sheet.value=fs.readFileSync(process.argv[privatePath+1],"utf8");
  const filtered=await vm.runInContext("parseGold()",trial);
  console.log("verified eligible",filtered.length);
- assert(filtered.length>=150&&filtered.every(q=>q[6]!=="新编待审"));
+ assert(filtered.length===150&&filtered.every(q=>["刊载","公开题"].includes(q[6]))&&new Set(filtered.map(q=>q[4])).size===5);
  privatePath=-1;
 }
 els.sheet.value=JSON.stringify({schema:"dengmi-holdout-1",items:[{...x,answer:"篡改"}]});
