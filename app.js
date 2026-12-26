@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v4.1.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v4.2.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -79,7 +79,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "4.1.1";
+var VER = "4.2.0";
 /* 缓存拆版（v2.12.3）：题库分片用数据自己的版本，不随 app 升版失效；
    重建大题库（build_bigdata）时同步升 DATA_VER，重建经验库（build_learning）时升 LEARN_VER */
 var DATA_VER = "2.1.0", LEARN_VER = "4.0.1";
@@ -541,6 +541,7 @@ function solveLogVerdict(id, verdict, patch) {
   if (!row) return;
   delete row.conflict;
   if (!st.enabled) row.feedbackVersion=0;
+  if (st.grow===false)row.learningPaused=true;
   row.verdict=verdict;
   Object.assign(row,patch || {});
   learnSaveLocal(st,true);
@@ -1878,7 +1879,7 @@ var facts=Knowledge.references(p,_hanziMap);
 if(facts.length)secLocal+='<div class="notice"><b>按题检索的知识线索</b><br>'+facts.map(x=>esc(x)).join("<br>")+'<br><span class="meta">仅供核对，未计为模型作答。</span></div>';
 secAI+='<h2>智能作答</h2><div id="aiSolve">';
 if (cfg.key) {
-secAI+=Panels.controls();
+secAI+=Panels.controls(learnLocal());
 } else {
 secAI+='<p class="meta">接入模型后可尝试独立作答和辅助复核。<a href="#/settings">模型设置</a></p>';
 }
@@ -1905,7 +1906,10 @@ if (teach) teach.onclick=function(){
   } catch(e) { status.textContent=e.message; }
 };
 var btn=el("aiSolveBtn"), selector=el("solveMode");
+bindFactToggle();
 if(selector) selector.onchange=function(){
+  const enabled=learnLocal();
+  if(el("onlineFacts"))el("onlineFacts").disabled=selector.value!=="auto"||!enabled.enabled||enabled.grow===false;
   const depth=el("deepSolve");
   depth.disabled=["pure","solo"].includes(selector.value);
   if(depth.disabled) depth.checked=false;
@@ -1925,18 +1929,21 @@ if (parsed.face) run();
 }
 var activeSolve;
 var _initialRules = [];
-var Prompt=Core.prompt({});
+var Research=Core.research({Knowledge,Coach,norm,learnLocal,save:Storage.save,lookup:Core.lookupTerm});
+var Prompt=Core.prompt({Knowledge});
 var {SOLVE_SYSTEM_PROMPT,SOLVE_FORMAT}=Prompt;
 var Hanzi=Core.hanzi({Knowledge,Coach,norm,strokeNeedOf});
 var Evidence=Core.evidence({Coach,Hanzi,norm,getMap:()=>_hanziMap});
 var Adaptive=Core.adaptive({Hanzi,norm,strokeNeedOf});
 var Retriever=Core.retriever({Knowledge,Coach,norm,getMap:()=>_hanziMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive});
 var dictHits=Retriever.dictHits;
-var Solver=Core.solver({Prompt,Retriever,Evidence,callLLMJSON,solveIssues,thinkBegin,thinkFinish});
-var Panels=Core.panels({esc,Adaptive,Hanzi});
+var Solver=Core.solver({Research,Prompt,Retriever,Evidence,callLLMJSON,solveIssues,thinkBegin,thinkFinish});
+var Panels=Core.panels({esc,Adaptive,Hanzi,Research});
 function localCandidates(p,extra,mode) {
   const rules=mode==="auto"?Adaptive.derive(learnLocal(),_hanziMap,p):[];
-  return Hanzi.solve(p,_hanziMap,extra,rules,mode==="auto");
+  const base=Hanzi.solve(p,_hanziMap,extra,rules,mode==="auto");
+  if(mode!=="auto")return base;
+  return base.concat(Research.matches(p,_hanziMap).filter(x=>!base.some(y=>y.answer===x.answer)));
 }
 function aiSolve(p, ctx, btn) {
 if (activeSolve) activeSolve.abort();
@@ -1996,7 +2003,8 @@ ocrMiniHtml("问题截图拖进来、点进追问框粘贴截图、或点按钮�
 '<div class="feedback" id="saveFb"></div></div>';
 /* 先留一条解题记录（判定未定），✓/✗ 再补写结论 */
 var rec = solveLogAdd({ face: p.face, cat: p.cat, answer: r.answer, methods: methods, attemptId:r._attemptId,
-  source:"ai",hint:p.hint,verdict:null,tags:errs,strategy:ctx.strategy,decision:r.decision,
+  discovery:trace.discovery?{kind:trace.discovery.kind,state:trace.discovery.state}:null,
+  source:"ai",hint:p.hint,learningPaused:learnLocal().grow===false,verdict:null,tags:errs,strategy:ctx.strategy,decision:r.decision,
   known:ctx.known || learnLocal().log.some(x=>norm(x.face)===norm(p.face)),feedbackVersion:learnLocal().enabled?4:0,
   errorTypes:trace.chosen?trace.attempts[trace.chosen-1].types:[...new Set(trace.attempts.flatMap(a=>a.types))],
   trace:{mode,requests:trace.requests,first:trace.first,chosen:trace.chosen,
@@ -2653,9 +2661,10 @@ function learnBackup() {
     schema: "dengmi-learn-backup-1",
     version: VER,
     exported: new Date().toISOString(),
-    note: "溪寒灯谜个人备份：我的题库、解题记录、错题反思规律、学习开关。导入后历史只供复盘，须重新确认迁移规则。恢复只写本机 localStorage，" +
+    note: "溪寒灯谜个人备份：我的题库、解题记录、错题反思规律、学习开关。查证词导入后需重新核实，不导入联网授权。历史只供复盘，须重新确认迁移规则。恢复只写本机 localStorage，" +
           "不改全站经验库，也不含模型 API Key。",
     settings: { enabled: st.enabled },
+    discoveries: Research.cached(st).map(({kind,term,id,state,at})=>({kind,term,id,state,at})),
     items: st.items.map(function (x) {
       return { face: x.face, cat: x.cat, answer: x.answer, explain: x.explain || "",
                methods: x.methods || [], source: x.source || "", at: x.at || "", note: x.note || "" };
@@ -2670,6 +2679,7 @@ function learnRestorePayload(raw) {
   var items = Array.isArray(p) ? p : (Array.isArray(p.items) ? p.items : []);
   return {
     items: items,
+    discoveries: Array.isArray(p.discoveries)?p.discoveries:[],
     log: (!Array.isArray(p) && Array.isArray(p.log)) ? p.log : [],
     reflections: (!Array.isArray(p) && Array.isArray(p.reflections)) ? p.reflections : [],
     settings: (!Array.isArray(p) && p.settings && typeof p.settings === "object") ? p.settings : {}
@@ -2682,7 +2692,7 @@ function learnBackupPreview(raw) {
   var local = {};
   learnLocal().items.forEach(function (x) { local[faceKey(x.face, x.cat)] = x; });
   var out = { total: inc.length, added: 0, conflict: 0, same: 0,
-    log: p.log.length, enabled: p.settings.enabled, conflicts: [] };
+    log: p.log.length, discoveries: p.discoveries.length, enabled: p.settings.enabled, conflicts: [] };
   inc.forEach(function (x) {
     var k = faceKey(x.face, x.cat), cur = local[k];
     if (!cur) { out.added++; return; }
@@ -2744,6 +2754,7 @@ function learnRestore(raw, mode) {
     if(!r.id || ids.has(r.id)) { r.id=uid("r"); r.state="pending"; }
     ids.add(r.id);
   });
+  Research.importRows(st,p.discoveries,mode==="replace");
   if (typeof p.settings.enabled === "boolean") st.enabled = p.settings.enabled;
   st.updated = new Date().toISOString();
   learnSaveLocal(st);
@@ -2756,6 +2767,13 @@ function downloadJson(obj, name) {
 function learnStepsHtml(item) {
   if (!item.steps || !item.steps.length) return "";
   return stepsTableHtml(item.steps, "原文片段", "所得", true);
+}
+function bindFactToggle(){
+  const box=el("onlineFacts");
+  if(box)box.onchange=function(){
+    try{Research.toggle("onlineFacts",this.checked);}
+    catch(e){this.checked=!this.checked;window.alert(e.message);}
+  };
 }
 function viewLearn() {
   setTitle("经验库"); navOn("learn");
@@ -2775,7 +2793,7 @@ function viewLearn() {
   if (!_hanziMap && st.log.some(x=>x && x.feedbackVersion===4))
     loadHanzi().then(()=>{if(location.hash.startsWith("#/learn")) viewLearn();}).catch(()=>{});
   app.innerHTML = crumb([["经验库"]]) + "<h1>经验库 · 让系统越用越会</h1>" +
-    Panels.progress(st,_hanziMap) +
+    Panels.progress(st,_hanziMap) + Panels.discoveries(st) +
     '<p class="lede">你为谜题补一条<b>解析</b>，系统就把它读成「谜面分段 → 操作 → 所得」的步骤，' +
     "连同谜底一起存进题库，并在之后的解题里调用：方法推荐加权、相似检索原题命中、提示词注入同类解析。" +
     "本页新增的题目存在本机（localStorage）；导出经验包并入 <code>learn/corpus.json</code> 并运行 " +
@@ -2818,7 +2836,7 @@ function viewLearn() {
     "<h2>② 备份与迁移</h2>" +
     '<h3>个人备份（换设备 / 重装浏览器）</h3>' +
     '<p class="meta">备份含：我的题库 ' + st.items.length + ' 条、解题记录 ' + st.log.length +
-    " 条、学习开关；<b>不含</b>全站经验库与模型 API Key。恢复只写本机，不影响全站数据。" +
+    " 条、查证记录与学习开关。导入的查证记录须重新核实。不含联网授权、模型密钥或全站经验库。" +
     "同面同目的冲突默认以备份为准（合并模式），也可选覆盖模式完全用备份替换。</p>" +
     '<div class="btnrow"><button class="btn" type="button" id="learnBackupExport">导出全量备份</button>' +
     '<button class="btn plain" type="button" id="learnRestorePick">恢复备份文件</button>' +
@@ -3089,12 +3107,12 @@ function viewLearn() {
       box.innerHTML = learnFlash("bad", "备份解析失败：" + esc(err.message));
       return;
     }
-    if (!preview.total && !preview.log) {
+    if (!preview.total && !preview.log && !preview.discoveries) {
       box.innerHTML = learnFlash("bad", "这份备份里既没有条目也没有解题记录。");
       return;
     }
     box.innerHTML = '<div class="notice">可恢复：条目 ' + preview.total + " 条（新增 <b>" + preview.added +
-      "</b>、冲突 <b>" + preview.conflict + "</b>、相同 " + preview.same + "），解题记录 " + preview.log + " 条" +
+      "</b>、冲突 <b>" + preview.conflict + "</b>、相同 " + preview.same + "），解题记录 " + preview.log + " 条，待重新核实的查证记录 " + preview.discoveries + " 条" +
       (typeof preview.enabled === "boolean" ? "，学习开关 " + (preview.enabled ? "开" : "关") : "") + "。</div>" +
       (preview.conflicts.length ? "<table><tr><th>冲突谜面</th><th>本机谜底</th><th>备份谜底</th></tr>" +
         preview.conflicts.map(function (c) {
@@ -3115,6 +3133,9 @@ function viewLearn() {
       refresh();
     };
   }
+  bindFactToggle();
+  el("growTerms").onchange=function(){Research.toggle("grow",this.checked);refresh();};
+  qsa(app,".muteTerm").forEach(b=>{b.onclick=()=>{Research.mute(b.dataset.kind,b.dataset.term);refresh();};});
   el("learnToggle").onchange = function () {
     var s = learnLocal(); s.enabled = this.checked; learnSaveLocal(s);
     LEARN_FLASH = learnFlash("info", s.enabled ? "已启用经验学习。" : "已暂停经验学习：解题只用知识库与题库。");
@@ -3492,16 +3513,18 @@ function thinkRecordMD(rec) {
     lines.push("### 分轮作答与取舍","",
       "版本 v"+(rec.version||"未知")+" · "+rec.trace.mode+" · "+
       (rec.trace.chosen?"采用第 "+rec.trace.chosen+" 轮":"未定案"),"");
+    if(rec.trace.discovery)lines.push("知识查证 · "+rec.trace.discovery.summary+" · 本站查证请求 "+rec.trace.discovery.requests+" 次","");
     if(rec.trace.warning)lines.push(rec.trace.warning,"");
     rec.trace.attempts.forEach((a,i)=>{
       lines.push("#### 第 "+(i+1)+" 轮 · "+a.stage,"",a.reason||a.error||"无有效结果","");
       for(const issue of a.issues||[])lines.push("- "+issue);
+      if(a.materials?.length)lines.push("该轮资料","",...a.materials.map(b=>"- "+b.label+"　"+b.text),"");
       if(a.submitted){
         const json=JSON.stringify(a.submitted,null,2), fence=thinkFence(json);
         lines.push("",fence+"json",json,fence,"");
       }else if(a.omitted)lines.push("本轮输出过长，未保留完整 JSON。","");
     });
-    if(rec.trace.materials?.length){
+    if(rec.trace.materials?.length&&!rec.trace.attempts.some(a=>a.materials)){
       const data=JSON.stringify(rec.trace.materials,null,2), fence=thinkFence(data);
       lines.push("#### 实际辅助材料","",fence+"json",data,fence,"");
     }
@@ -4305,7 +4328,7 @@ function route() {
 window.addEventListener("hashchange", route);
 /* 自学习内核对外接口：页面内部使用，也便于脚本化导入经验包与自测 */
 window.DengmiLearn = {
-  v4:{Knowledge,Hanzi,Evidence,Adaptive,Prompt,Retriever,Solver,loadHanzi,loadExtra,solveIssues,parseFinal},
+  v4:{Research,Knowledge,Hanzi,Evidence,Adaptive,Prompt,Retriever,Solver,loadHanzi,loadExtra,solveIssues,parseFinal},
   parseEntry: parseEntry, inferMethods: inferMethods, extractSteps: extractSteps,
   validate: validateLearnEntry, add: learnAdd, update: learnUpdate, model: learnModel, hint: learnHint,
   build: buildLearnModel, replay: replayAccuracy, pack: learnPack,

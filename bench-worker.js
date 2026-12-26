@@ -18,7 +18,7 @@ self.fetch=async (url,init)=>{
     self.postMessage({type:"request",messages,temperature,max_tokens});
   });
 };
-importScripts("data.js?v=2.14.0","dengmi.js?v=4.1.1");
+importScripts("data.js?v=2.14.0","dengmi.js?v=4.2.0");
 const lib=window.DengmiLearn;
 const {Solver,Hanzi,Adaptive,loadHanzi,loadExtra}=lib.v4;
 const cfg={mode:"proxy",provider:"custom",key:"placeholder",baseUrl:"https://example.invalid/v1"};

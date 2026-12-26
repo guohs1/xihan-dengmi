@@ -1,6 +1,8 @@
-# 溪寒灯谜 v4.1.1
+# 溪寒灯谜 v4.2.0
 
-[知识库接入前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-knowledge-229d9d6a) · [v4.1 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-v4.1-20261226)
+[v4.2 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-autolearn-b979bc9e) · [知识库接入前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-knowledge-229d9d6a) · [v4.1 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-v4.1-20261226)
+
+v4.2 新增个人分类词积累与缺口统计。在「经验库 → 知识补充」管理。联网查证默认关闭，勾选后仅自动模式可经本站向 Wikidata 查询候选词。引证只核对结构，支持逐词停用。前端与 _worker.js 需一并发布。
 
 [解谜知识库与资料来源](KNOWLEDGE.md) · 打开「方法库 → 解谜知识库」可看分类词表。按谜目查姓名与别称、节气、元素和学科术语。支持分组去首尾、逐字同音同调查词，以及 12 种谜格变读核对。首轮保留独立分析，新检索结果限自动模式按需复核。
 
@@ -45,6 +47,7 @@
 ```sh
 node build_app.mjs --check
 node eval_knowledge.mjs
+node eval_discovery.mjs
 node eval_coach.mjs
 node eval_v4.mjs
 node eval_learning.mjs

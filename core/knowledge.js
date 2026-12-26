@@ -123,15 +123,21 @@ function references(p,map){
     if(kept.length===2)break;
   }
   if(!hits.length && ((!grid&&/谐音|同音/.test(p.hint))||grid==="梨花格") && !/符号/.test(cat)){
+    const sounds=soundMatches(face,cat,selected.flatMap(k=>details[k]),map);
+    if(sounds.length)notes.push("逐字同音同调候选："+sounds.slice(0,3).join("、")+"。核对多音字语境。");
+  }
+  return [...new Set(notes)].slice(0,3);
+}
+
+function soundMatches(face,cat,words,map){
     const readings=c=>new Set([map?.[c]?.[1],Coach.POLY[c]].join("/").normalize("NFC").replaceAll("ɡ","g").split(/[\s,，/]+/).filter(Boolean));
     const src=Array.from(face,readings), n=Coach.lengthOf(cat);
     if(src.length>=2 && src.length<=5 && (!n||n===src.length) && src.every(s=>s.size)){
-      const sounds=selected.flatMap(k=>details[k]).filter(w=>Array.from(w).length===src.length &&
+      return words.filter(w=>Array.from(w).length===src.length &&
         Array.from(w).every((c,i)=>!face.includes(c)&&Array.from(readings(c)).some(y=>src[i].has(y))));
-      if(sounds.length)notes.push("逐字同音同调候选："+sounds.slice(0,3).join("、")+"。核对多音字语境。");
+
     }
-  }
-  return [...new Set(notes)].slice(0,3);
+    return [];
 }
 
 // Exact multiset matching. Each occurrence is consumed once. Do not guess a missing IDS.
@@ -140,9 +146,9 @@ function piece(c,map){
   const ids=map?.[c]?.[2];
   return ids && /^[⿰⿱]\p{Script=Han}{2}$/u.test(ids)?Array.from(ids).slice(1):null;
 }
-function inventory(p,map){
+function inventory(p,map,extraDomain=false){
   const face=norm(p.face);
-  if(!map || face.length>24 || !domain(p).length || gridOf(p) || /谐音|同音|会意|用典|象形|字谜格|方位/.test(p.hint)||/符号/.test(p.cat))return;
+  if(!map || face.length>24 || (!extraDomain&&!domain(p).length) || gridOf(p) || /谐音|同音|会意|用典|象形|字谜格|方位/.test(p.hint)||/符号/.test(p.cat))return;
   // A group with a shared command, e.g. 去…头, 脱…始. Keep any literal outside the group.
   const m=/^(\p{Script=Han}{0,2}?)(?:各去|同去|去掉|脱去|去|脱|削)(\p{Script=Han}{2,5}?)(?:之|的)?(头|首|始|尾|末)(?:化|重组|组合|合成|合一|相合|成)?$/u.exec(face);
   if(m){
@@ -228,5 +234,19 @@ function audit(p,r,map){
     notes.push("分组去首尾所得部件与候选不符，请核实其他拆法");
   return notes;
 }
-return {domain,groups,references,calculate,audit,reading,gridOf,details,layouts};
+function transfer(p,map,rows){
+  if(!map||gridOf(p))return [];
+  const plan=inventory(p,map,true);
+  const sounds=/谐音|同音/.test(p.hint)?soundMatches(norm(p.face),p.cat,rows.map(r=>r.term),map):[];
+  const hits=[];
+  for(const row of rows){
+    const shape=plan&&assembly(row.term,plan.left,map);
+    if(!shape&&!sounds.includes(row.term))continue;
+    const via=row.id?"Wikidata "+row.id:"不同题面人工标注";
+    hits.push({answer:row.term,proof:(shape?plan.why+"。"+shape:"逐字同音同调，复核语境")+
+      "（"+row.kind+"，"+via+"，仅供核对）",learnedTerm:true});
+  }
+  return hits;
+}
+return {transfer,domain,groups,references,calculate,audit,reading,gridOf,details,layouts};
 };
