@@ -1,7 +1,7 @@
 "use strict";
 /* 溪寒灯谜 · hanzi */
 window.DengmiCore = window.DengmiCore || {};
-window.DengmiCore.hanzi = function ({Coach,norm,strokeNeedOf}) {
+window.DengmiCore.hanzi = function ({Knowledge,Coach,norm,strokeNeedOf}) {
 
 const indexes = new WeakMap();
 const token = "([\\p{Script=Han}]{1,4})";
@@ -54,7 +54,7 @@ function index(map) {
   indexes.set(map,byParts);
   return byParts;
 }
-function solve(p,map,extra,rules=[]) {
+function solve(p,map,extra,rules=[],useTopics=true) {
   const found=new Map(), f=norm(p.face), n=Coach.lengthOf(p.cat), strokes=strokeNeedOf(p.cat);
   if (!f || Array.from(f).length>32) return [];
   function add(answer,proof,ruleId="") {
@@ -111,8 +111,10 @@ function solve(p,map,extra,rules=[]) {
       }
     }
   }
-  if (n===2 && /离合|拆字|增损/.test(p.hint)) {
-    const dicts=Object.entries(extra?.dicts || {}).filter(([,d])=>new RegExp(d.trigger).test(p.cat));
+  if(useTopics)for(const item of Knowledge.calculate(p,map))add(item.answer,item.proof);
+  if (n===2 && /离合|拆字|增损/.test(p.hint) && !Knowledge.gridOf(p) &&
+      (useTopics || !Knowledge.domain(p).length)) {
+    const dicts=Knowledge.groups(p,extra);
     const words=dicts.flatMap(([,d])=>d.entries || []).filter(w=>Array.from(w).length===2);
     if (words.length) for (const row of Coach.plans(p.face,map)) {
       for (const w of Coach.lookup(row,words,map)) {

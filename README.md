@@ -1,6 +1,8 @@
-# 溪寒灯谜 v4.1.0
+# 溪寒灯谜 v4.1.1
 
-[升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-v4.1-20261226)
+[知识库接入前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-knowledge-229d9d6a) · [v4.1 升级前备份](https://github.com/guohs1/xihan-dengmi/tree/backup/pre-v4.1-20261226)
+
+[解谜知识库与资料来源](KNOWLEDGE.md) · 打开「方法库 → 解谜知识库」可看分类词表。按谜目查姓名与别称、节气、元素和学科术语。支持分组去首尾、逐字同音同调查词，以及 12 种谜格变读核对。首轮保留独立分析，新检索结果限自动模式按需复核。
 
 智能作答先独立尝试，自动和字形模式按需复核。支持的离合式会核对部件、数量、位置与减笔。明确矛盾的候选退出比较；未识别的拆法保留疑点。不同谜底证据相当时并列待核，不自动学习。用户纠错后，同类错误经两个不同新题、不同正解确认，才可在后续自动复核中加入一条固定提醒。可关闭学习或修正反馈。
 
@@ -42,6 +44,7 @@
 
 ```sh
 node build_app.mjs --check
+node eval_knowledge.mjs
 node eval_coach.mjs
 node eval_v4.mjs
 node eval_learning.mjs

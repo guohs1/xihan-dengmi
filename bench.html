@@ -132,7 +132,7 @@ async function start(lock){
   log={past,list,descriptor,calls:[],rows:[]};save();
  }
  check();stop=false;running=true;show();report("正在准备第一题");
- worker=new Worker("bench-worker.js?v=2");
+ worker=new Worker("bench-worker.js?v=3");
  for(let i=0;i<log.list.length;i++){
   const [face,cat,hint,expected]=log.list[i];
   for(let j=0;j<modes.length;j++){

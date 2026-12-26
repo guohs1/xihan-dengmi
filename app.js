@@ -1,4 +1,4 @@
-/* 溪寒灯谜 v4.1.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v4.1.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -79,7 +79,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "4.1.0";
+var VER = "4.1.1";
 /* 缓存拆版（v2.12.3）：题库分片用数据自己的版本，不随 app 升版失效；
    重建大题库（build_bigdata）时同步升 DATA_VER，重建经验库（build_learning）时升 LEARN_VER */
 var DATA_VER = "2.1.0", LEARN_VER = "4.0.1";
@@ -194,12 +194,13 @@ function signalHits(face, cat, extra) {
 /* ================= 自学习内核（v2.6.5）：经验库 / 解析理解 / 策略迭代 =================
    用户为谜题补一条解析，系统就要读懂它、把题与解析存进题库，并在之后的解题里调用。 */
 var Core = window.DengmiCore;
+var Knowledge=Core.knowledge({Coach,norm,grids:D.gridLayer});
 var LEARN_KEY = "dengmi_learn";
 var Storage = Core.storage({LEARN_KEY});
 var {store,learnLocal} = Storage;
 var {learnItemsOf,learnTokens,buildLearnModel,learnHint} = Core.learner({norm,faceKey,extractSteps,inferMethods,learnModel,hash8});
 var {validateRiddle,validateAnalysis,solveIssues,parseFinal,strokeNeedOf} =
-  Core.validator({Coach,norm,getMap:()=>_hanziMap,getEvidence:()=>Evidence,normalizeSolve,normReassembly,normalizeReflect});
+  Core.validator({Knowledge,Coach,norm,getMap:()=>_hanziMap,getEvidence:()=>Evidence,normalizeSolve,normReassembly,normalizeReflect});
 var {callLLM,callLLMJSON,llmErrHint} = Core.model({Coach,thinkNote,thinkBegin,thinkFinish,parseFinal,solveIssues});
 var LEARN_STATE = null;      // 学习模型（惰性构建）
 var _learnCorpus = null;     // data/learning.json 中已审核生效的 items
@@ -902,6 +903,12 @@ function analysisText(r) {
 /* 从整句输入里拆出谜目与谜面：如“千里牵念情先往 15笔字”“航天员乘飞船，直入太空（7笔字）” */
 function parseQuery(raw, catInput) {
 var q = String(raw || "").trim(), cat = String(catInput || "").trim();
+// Typed titles and pasted titles should access the same domain index.
+if (/[（(【\[]/.test(q) || /\s[两二三四五2-5]字/.test(q)) {
+  const parsed=parsePasteRiddle(q);
+  if(parsed?.cat && !parsed.hint && Knowledge.domain(parsed).length && (!cat || norm(cat)===norm(parsed.cat)))
+    return {face:parsed.face,cat:cat||parsed.cat};
+}
 var m = q.match(/(\d+\s*笔字|打一字|打二字|打三字|打四字|打一成语|打一地名|打一人名|打一人物|打一歌曲|打一动物|打一植物|打一诗词|打一物|谜目[:：]?\s*\S+|[二三四五]字[^\s，。]{1,8}$)/);
 if (m) {
 if (!cat) cat = m[1].replace(/^谜目[:：]?\s*/, "").replace(/\s/g, "");
@@ -1867,6 +1874,8 @@ return "<tr><td>" + u.id + '</td><td><a href="#/unit/' + u.id + '"><b>' + esc(u.
 "</b></a></td><td>" + esc(u.summary) + "</td></tr>";}).join("") + "</table>";
 }
 var secLocal=Panels.localPanel(p,local,!!_hanziMap);
+var facts=Knowledge.references(p,_hanziMap);
+if(facts.length)secLocal+='<div class="notice"><b>按题检索的知识线索</b><br>'+facts.map(x=>esc(x)).join("<br>")+'<br><span class="meta">仅供核对，未计为模型作答。</span></div>';
 secAI+='<h2>智能作答</h2><div id="aiSolve">';
 if (cfg.key) {
 secAI+=Panels.controls();
@@ -1918,16 +1927,16 @@ var activeSolve;
 var _initialRules = [];
 var Prompt=Core.prompt({});
 var {SOLVE_SYSTEM_PROMPT,SOLVE_FORMAT}=Prompt;
-var Hanzi=Core.hanzi({Coach,norm,strokeNeedOf});
+var Hanzi=Core.hanzi({Knowledge,Coach,norm,strokeNeedOf});
 var Evidence=Core.evidence({Coach,Hanzi,norm,getMap:()=>_hanziMap});
 var Adaptive=Core.adaptive({Hanzi,norm,strokeNeedOf});
-var Retriever=Core.retriever({Coach,norm,getMap:()=>_hanziMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive});
+var Retriever=Core.retriever({Knowledge,Coach,norm,getMap:()=>_hanziMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive});
 var dictHits=Retriever.dictHits;
 var Solver=Core.solver({Prompt,Retriever,Evidence,callLLMJSON,solveIssues,thinkBegin,thinkFinish});
 var Panels=Core.panels({esc,Adaptive,Hanzi});
 function localCandidates(p,extra,mode) {
   const rules=mode==="auto"?Adaptive.derive(learnLocal(),_hanziMap,p):[];
-  return Hanzi.solve(p,_hanziMap,extra,rules);
+  return Hanzi.solve(p,_hanziMap,extra,rules,mode==="auto");
 }
 function aiSolve(p, ctx, btn) {
 if (activeSolve) activeSolve.abort();
@@ -2257,6 +2266,11 @@ function viewMethods(qs) {
   app.innerHTML = crumb([["方法库"]]) + "<h1>方法库</h1>" +
     '<p class="lede">全部猜谜方法存放处：七大类 40 法（每法含算子、线索词、校验、例谜）+ 谜格变换层 + 理论单元。' +
     "查到方法后，可跳到题库看本法题，或回 AI 解谜助手用线索词检索。</p>" +
+    '<details><summary>解谜知识库 · 查看分类词表</summary>' +
+    '<p class="meta">按谜目查找。展开一类查看收录词，人物的表字、绰号等关联线索会在本机试解时显示。收录范围有限，没收录的词仍可作答。</p>' +
+    Object.entries(Knowledge.details).map(([name,words])=>
+      "<details><summary>"+esc(name)+"（"+words.length+"）</summary><p>"+esc(words.join("、"))+"</p></details>"
+    ).join("") + '<p><a href="https://github.com/guohs1/xihan-dengmi/blob/main/KNOWLEDGE.md">来源和检索说明</a></p></details>' +
     D.classes.filter(function (c) { return !cls || c.id === cls; }).map(function (c) {
       return "<h2>" + esc(c.name) + "</h2><p class=\"meta\">判定特征：" + esc(c.feature) +
         "<br>常用操作：" + esc(c.ops || "") + "</p>" +
@@ -4291,7 +4305,7 @@ function route() {
 window.addEventListener("hashchange", route);
 /* 自学习内核对外接口：页面内部使用，也便于脚本化导入经验包与自测 */
 window.DengmiLearn = {
-  v4:{Hanzi,Evidence,Adaptive,Prompt,Retriever,Solver,loadHanzi,loadExtra,solveIssues,parseFinal},
+  v4:{Knowledge,Hanzi,Evidence,Adaptive,Prompt,Retriever,Solver,loadHanzi,loadExtra,solveIssues,parseFinal},
   parseEntry: parseEntry, inferMethods: inferMethods, extractSteps: extractSteps,
   validate: validateLearnEntry, add: learnAdd, update: learnUpdate, model: learnModel, hint: learnHint,
   build: buildLearnModel, replay: replayAccuracy, pack: learnPack,

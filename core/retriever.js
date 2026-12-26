@@ -1,32 +1,33 @@
 "use strict";
 /* 溪寒灯谜 · retriever */
 window.DengmiCore = window.DengmiCore || {};
-window.DengmiCore.retriever = function ({Coach,norm,getMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive}) {
+window.DengmiCore.retriever = function ({Knowledge,Coach,norm,getMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive}) {
 function dictHits(p, extra) {
-  if (!extra || !extra.dicts || !p.cat) return "";
-  var out = [], _hanziMap=getMap();
-  Object.keys(extra.dicts).forEach(function (name) {
-    var d = extra.dicts[name];
-    if (!new RegExp(d.trigger).test(p.cat)) return;
-    var faceParts = {};
-    norm(p.face).split("").forEach(function (c) {
-      faceParts[c] = 1;
-      Coach.split(c, _hanziMap).forEach(function (x) { faceParts[x] = 1; });
-    });
-    var needLen = Coach.lengthOf(p.cat);
-    var scored = (d.entries || []).map(function (w) {
-      var score = 0;
-      norm(w).split("").forEach(function (c) {
-        if (faceParts[c]) score += 2;
-        Coach.split(c, _hanziMap).forEach(function (x) { if (faceParts[x]) score += 1; });
-      });
-      if (needLen && Array.from(norm(w)).length !== needLen) score=0;
-      return { w: w, score: score };
-    }).filter(function (x) { return x.score >= 2; })
-      .sort(function (a, b) { return b.score - a.score; }).slice(0, 5);
-    if (scored.length) out.push(name + "词典候选（字形筛选）：" + scored.map(function (x) { return x.w; }).join("、"));
-  });
-  return out.join("\n");
+  if (!p.cat || !/离合|拆字|增损|拼合/.test(p.hint||"") || Knowledge.gridOf(p)) return "";
+  const map=getMap(), face=norm(p.face), n=Coach.lengthOf(p.cat);
+  if(!map||!face||Array.from(face).length>32)return "";
+  const available=Array.from(face).flatMap(c=>[c,...Coach.split(c,map)]);
+  const out=[];
+  for(const [name,d] of Knowledge.groups(p,extra)){
+    for(const word of d.entries||[]){
+      const letters=Array.from(word);
+      if(letters.length>4 || (n&&letters.length!==n) || letters.some(c=>face.includes(c)))continue;
+      const pieces=letters.map(c=>Coach.split(c,map));
+      const pool=available.slice(), hits=[];
+      for(const pair of pieces){
+        const before=hits.length;
+        for(const part of pair){
+          const i=pool.indexOf(part);
+          if(i>=0)hits.push(...pool.splice(i,1));
+        }
+        if(before===hits.length){hits.length=0;break;}
+      }
+      if(new Set(hits).size<2||hits.length<pieces.flat().length*0.7)continue;
+      out.push({word,name,score:hits.length/pieces.flat().length});
+    }
+  }
+  const best=out.sort((a,b)=>b.score-a.score).slice(0,3);
+  return best.length?"部件近似，待核实："+best.map(x=>x.word+"（"+x.name+"）").join("、"):"";
 }
 
 function assistance(p,ctx,local,mode) {
@@ -42,7 +43,7 @@ function assistance(p,ctx,local,mode) {
   }
   if (glyph) {
     add("本机候选，须核实",local.slice(0,3).map(x=>x.answer+"："+x.proof).join("\n"),190);
-    add("字形计算",Coach.hanziCalc({...p,face:Array.from(f).slice(0,32).join("")},map),170);
+    if(!(full&&local.length&&Knowledge.domain(p).length))add("字形计算",Coach.hanziCalc({...p,face:Array.from(f).slice(0,32).join("")},map),170);
   }
   if (full) {
     if (enabled) {
@@ -59,7 +60,10 @@ function assistance(p,ctx,local,mode) {
         add("已审核规律","["+r.id+"] "+r.rule,170);
       }
     }
-    if(glyph&&!local.length)add("类别词典",dictHits(p,ctx.extra),85);
+    const refs=Knowledge.references(p,map);
+    if(refs.length)add("按题检索的知识线索",refs.join("；"),115);
+    else if(glyph&&!local.length)add("类别词典",dictHits(p,ctx.extra),85);
+    if(refs.length || (local.length && Knowledge.domain(p).length))return {blocks,rules};
     // Require two cues, reject same/contained clues and unreviewed case studies.
     const tags=Coach.features(f,p.hint);
     const similar=(ctx.sims||[]).find(x=>{
