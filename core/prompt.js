@@ -17,7 +17,7 @@ function messages(p,mode,blocks,gap) {
         rules.push("重复字可试跨句抵消，再拆余字；同一位置不得重复使用。");
     }else if(/成语|会意/.test(hint+cat))rules.push("检查别解、断句和每个语义对应。");
     if(/[笔画]/.test(cat))rules.push("核对指定笔画数。");
-    if(/格/.test(hint))rules.push("有谜格时另写 grid 并核对变换。");
+    if(/格/.test(hint+cat))rules.push("指定谜格时，answer 写原底，grid 写格名和变读结果。");
     if(blocks?.some(b=>b.label==="已审核规律"))rules.push("实际用到的规律编号才填入 usedIds 数组。");
   }
   return [{role:"system",content:rules.join("")},{role:"user",content:clue+data+(gap?"\n"+gap:"")+"\n"+SOLVE_FORMAT}];

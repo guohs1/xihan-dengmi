@@ -1,7 +1,7 @@
 "use strict";
 /* 溪寒灯谜 · validator */
 window.DengmiCore = window.DengmiCore || {};
-window.DengmiCore.validator = function ({Coach,norm,getMap,getEvidence,normalizeSolve,normReassembly,normalizeReflect}) {
+window.DengmiCore.validator = function ({Knowledge,Coach,norm,getMap,getEvidence,normalizeSolve,normReassembly,normalizeReflect}) {
 function strokeNeedOf(cat) {
   var m = String(cat || "").match(/(\d+)\s*[笔画]/);
   if (m) return +m[1];
@@ -65,7 +65,7 @@ function validateAnalysis(face, cat, r, hint) {
 }
 function solveIssues(r,p,proof=getEvidence().inspect(r,p)) {
   const issues=validateRiddle({face:p.face,answer:r.answer,category:p.cat}).concat(validateAnalysis(p.face,p.cat,r,p.hint));
-  return [...new Set(issues.concat(proof.issues))];
+  return [...new Set(issues.concat(proof.issues,Knowledge.audit(p,r,getMap())))];
 }
 function parseFinal(text, opts) {
   var obj=Coach.parse(text);

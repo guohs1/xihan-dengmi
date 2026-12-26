@@ -18,7 +18,7 @@ self.fetch=async (url,init)=>{
     self.postMessage({type:"request",messages,temperature,max_tokens});
   });
 };
-importScripts("data.js?v=2.14.0","dengmi.js?v=4.1.0");
+importScripts("data.js?v=2.14.0","dengmi.js?v=4.1.1");
 const lib=window.DengmiLearn;
 const {Solver,Hanzi,Adaptive,loadHanzi,loadExtra}=lib.v4;
 const cfg={mode:"proxy",provider:"custom",key:"placeholder",baseUrl:"https://example.invalid/v1"};
@@ -42,7 +42,7 @@ async function solve({p,mode,model,variant}){
   const sims=t.similar(face,cat,ids,50).slice(0,10).map(({r,score})=>({
     face:r.face,cat:r.category,answer:r.answer,explain:r.explain,score
   }));
-  const local=()=>Hanzi.solve(p,map,extra,mode==="auto"?Adaptive.derive(lib.local(),map,p):[]);
+  const local=()=>Hanzi.solve(p,map,extra,mode==="auto"?Adaptive.derive(lib.local(),map,p):[],mode==="auto");
   const {result:r,trace}=await Solver.run({cfg:{...cfg,model},p,ctx:{extra,corr,signals,recs,sims},local,mode,deep:false,signal:new AbortController().signal});
   return {answer:r.answer||"",first:trace.first,decision:r.decision,notes:r.notes,
     proof:[...(r.steps||[]).map(s=>[s.segment,s.detail,s.result].filter(Boolean).join(" ")),r.reassembly,r.check].filter(Boolean).join("；").slice(0,1500),

@@ -674,9 +674,392 @@ return {learnItemsOf,learnTokens,buildLearnModel,learnHint};
 
 ;
 "use strict";
+// 独立事实和术语索引。来源、版本与收录范围见 KNOWLEDGE.md。分组以空格分词，同行字段以 / 分隔。
+window.DengmiCore = window.DengmiCore || {};
+window.DengmiCore.lexicon = function () {
+  const words = s => s.trim().split(/\s+/u);
+  const rows = s => words(s).map(x=>x.split("/"));
+  return {
+    // 原子序数从 1 起，按码点切分。大陆简体用字。
+    elements: Array.from(
+      "氢氦"+
+      "锂铍硼碳氮氧氟氖"+
+      "钠镁铝硅磷硫氯氩"+
+      "钾钙钪钛钒铬锰铁钴镍铜锌镓锗砷硒溴氪"+
+      "铷锶钇锆铌钼锝钌铑钯银镉铟锡锑碲碘氙"+
+      "铯钡镧铈镨钕钷钐铕钆铽镝钬铒铥镱镥铪钽钨铼锇铱铂金汞铊铅铋钋砹氡"+
+      "钫镭锕钍镤铀镎钚镅锔锫锎锿镄钔锘铹𬬻𬭊𬭳𬭛𬭶鿏𫟼𬬭鿔鿭𫓧镆𫟷鿬鿫"),
+    symbols: words(`H He
+      Li Be B C N O F Ne
+      Na Mg Al Si P S Cl Ar
+      K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr
+      Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe
+      Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn
+      Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og`),
+    seasons: words(`立春 雨水 惊蛰 春分 清明 谷雨 立夏 小满 芒种 夏至 小暑 大暑
+      立秋 处暑 白露 秋分 寒露 霜降 立冬 小雪 大雪 冬至 小寒 大寒`),
+    // 姓名 / 绰号 / 星号，另有常见异写用于检索
+    heroes: rows(`
+      宋江/呼保义/天魁星 卢俊义/玉麒麟/天罡星 吴用/智多星/天机星 公孙胜/入云龙/天闲星
+      关胜/大刀/天勇星 林冲/豹子头/天雄星 秦明/霹雳火/天猛星 呼延灼/双鞭/天威星
+      花荣/小李广/天英星 柴进/小旋风/天贵星 李应/扑天雕/天富星 朱仝/美髯公/天满星
+      鲁智深/花和尚/天孤星 武松/行者/天伤星 董平/双枪将/天立星 张清/没羽箭/天捷星
+      杨志/青面兽/天暗星 徐宁/金枪手/天祐星 索超/急先锋/天空星 戴宗/神行太保/天速星
+      刘唐/赤发鬼/天异星 李逵/黑旋风/天杀星 史进/九纹龙/天微星 穆弘/没遮拦/天究星
+      雷横/插翅虎/天退星 李俊/混江龙/天寿星 阮小二/立地太岁/天剑星 张横/船火儿/天平星
+      阮小五/短命二郎/天罪星 张顺/浪里白跳/天损星 阮小七/活阎罗/天败星 杨雄/病关索/天牢星
+      石秀/拼命三郎/天慧星 解珍/两头蛇/天暴星 解宝/双尾蝎/天哭星 燕青/浪子/天巧星
+      朱武/神机军师/地魁星 黄信/镇三山/地煞星 孙立/病尉迟/地勇星 宣赞/丑郡马/地杰星
+      郝思文/井木犴/地雄星 韩滔/百胜将/地威星 彭玘/天目将/地英星 单廷珪/圣水将/地奇星
+      魏定国/神火将/地猛星 萧让/圣手书生/地文星 裴宣/铁面孔目/地正星 欧鹏/摩云金翅/地阔星
+      邓飞/火眼狻猊/地阖星 燕顺/锦毛虎/地强星 杨林/锦豹子/地暗星 凌振/轰天雷/地轴星
+      蒋敬/神算子/地会星 吕方/小温侯/地佐星 郭盛/赛仁贵/地祐星 安道全/神医/地灵星
+      皇甫端/紫髯伯/地兽星 王英/矮脚虎/地微星 扈三娘/一丈青/地慧星 鲍旭/丧门神/地暴星
+      樊瑞/混世魔王/地然星 孔明/毛头星/地猖星 孔亮/独火星/地狂星 项充/八臂那吒/地飞星
+      李衮/飞天大圣/地走星 金大坚/玉臂匠/地巧星 马麟/铁笛仙/地明星 童威/出洞蛟/地进星
+      童猛/翻江蜃/地退星 孟康/玉旛竿/地满星 侯健/通臂猿/地遂星 陈达/跳涧虎/地周星
+      杨春/白花蛇/地隐星 郑天寿/白面郎君/地异星 陶宗旺/九尾龟/地理星 宋清/铁扇子/地俊星
+      乐和/铁叫子/地乐星 龚旺/花项虎/地捷星 丁得孙/中箭虎/地速星 穆春/小遮拦/地镇星
+      曹正/操刀鬼/地嵇星 宋万/云里金刚/地魔星 杜迁/摸著天/地妖星 薛永/病大虫/地幽星
+      施恩/金眼彪/地伏星 李忠/打虎将/地僻星 周通/小霸王/地空星 汤隆/金钱豹子/地孤星
+      杜兴/鬼脸儿/地全星 邹渊/出林龙/地短星 邹润/独角龙/地角星 朱贵/旱地忽律/地囚星
+      朱富/笑面虎/地藏星 蔡福/铁臂膊/地平星 蔡庆/一枝花/地损星 李立/催命判官/地奴星
+      李云/青眼虎/地察星 焦挺/没面目/地恶星 石勇/石将军/地丑星 孙新/小尉迟/地数星
+      顾大嫂/母大虫/地阴星 张青/菜园子/地刑星 孙二娘/母夜叉/地壮星 王定六/活闪婆/地劣星
+      郁保四/险道神/地健星 白胜/白日鼠/地耗星 时迁/鼓上蚤/地贼星 段景住/金毛犬/地狗星`),
+    aliases: rows(`宋江/及时雨/宋公明/孝义黑三郎 吴用/吴学究 鲁智深/鲁提辖/鲁达
+      武松/武二郎/武行者 林冲/林教头 张顺/浪里白条 项充/八臂哪吒 孟康/玉幡竿 杜迁/摸着天`),
+    // 姓名 / 字。异文不当作另一人物。
+    kingdom: rows(`
+      刘备/玄德 关羽/云长 张飞/益德/翼德 赵云/子龙 马超/孟起 黄忠/汉升
+      诸葛亮/孔明 庞统/士元 徐庶/元直 法正/孝直 刘禅/公嗣 姜维/伯约
+      魏延/文长 蒋琬/公琰 费祎/文伟 马良/季常 马谡/幼常 诸葛瞻/思远
+      关兴/安国 黄权/公衡 孙乾/公祐 简雍/宪和 李严/正方
+      曹操/孟德 曹丕/子桓 曹植/子建 曹冲/仓舒 曹仁/子孝 曹洪/子廉
+      夏侯惇/元让 夏侯渊/妙才 司马懿/仲达 司马昭/子上 司马师/子元
+      荀彧/文若 荀攸/公达 郭嘉/奉孝 贾诩/文和 程昱/仲德 陈群/长文
+      张辽/文远 徐晃/公明 于禁/文则 乐进/文谦 张郃/儁乂 许褚/仲康
+      邓艾/士载 钟会/士季 华歆/子鱼 杨修/德祖 曹真/子丹 曹休/文烈
+      孙坚/文台 孙策/伯符 孙权/仲谋 周瑜/公瑾 鲁肃/子敬 吕蒙/子明
+      陆逊/伯言 陆抗/幼节 诸葛瑾/子瑜 张昭/子布 张纮/子纲 顾雍/元叹
+      黄盖/公覆 程普/德谋 韩当/义公 甘宁/兴霸 太史慈/子义 周泰/幼平
+      吕布/奉先 董卓/仲颖 袁绍/本初 袁术/公路 刘表/景升 刘璋/季玉
+      公孙瓒/伯珪 孔融/文举 陈宫/公台 祢衡/正平 华佗/元化`),
+    // 朝代 / 姓名 / 常用表字、别号、称谓
+    poets: rows(`
+      唐/李白/太白/青莲居士/诗仙/谪仙 唐/杜甫/子美/少陵野老/诗圣/杜工部
+      唐/白居易/乐天/香山居士/醉吟先生 唐/王维/摩诘/诗佛 唐/李贺/长吉/诗鬼
+      唐/李商隐/义山/玉谿生/玉溪生 唐/杜牧/牧之/樊川居士 唐/王勃/子安
+      唐/柳宗元/子厚/柳河东/柳柳州 唐/韩愈/退之/韩昌黎 唐/刘禹锡/梦得/诗豪
+      唐/孟郊/东野 唐/贾岛/浪仙 唐/骆宾王/观光 唐/卢照邻/升之
+      唐/张九龄/子寿 唐/贺知章/季真/四明狂客 唐/王昌龄/少伯 唐/王之涣/季凌
+      唐/温庭筠/飞卿 唐/元稹/微之 唐/张籍/文昌 唐/罗隐/昭谏 唐/高适/达夫
+      宋/苏轼/子瞻/东坡居士/苏东坡 宋/苏辙/子由/颍滨遗老 宋/苏洵/明允/老泉
+      宋/欧阳修/永叔/醉翁/六一居士 宋/王安石/介甫/半山 宋/曾巩/子固
+      宋/柳永/耆卿/柳七 宋/晏殊/同叔 宋/晏几道/叔原/小山 宋/秦观/少游/淮海居士
+      宋/李清照/易安居士 宋/辛弃疾/幼安/稼轩 宋/陆游/务观/放翁 宋/范仲淹/希文
+      宋/黄庭坚/鲁直/山谷道人 宋/贺铸/方回 宋/周邦彦/美成/清真居士 宋/姜夔/尧章/白石道人
+      宋/杨万里/廷秀/诚斋 宋/范成大/致能/石湖居士 宋/林逋/君复/和靖先生
+      宋/文天祥/宋瑞/文山 宋/朱熹/元晦/晦庵 宋/岳飞/鹏举 宋/张孝祥/安国/于湖居士`),
+    // 关联项只作线索。化学式、单位符号保留大小写，名人与研究方向并非一一对应。
+    relations:{
+      "化学":rows(`
+        碳酸钠/纯碱/苏打/Na2CO3 碳酸氢钠/小苏打/NaHCO3 氢氧化钠/烧碱/苛性钠/NaOH
+        氧化钙/生石灰/CaO 氢氧化钙/熟石灰/消石灰/Ca(OH)2 碳酸钙/CaCO3
+        氯化钠/NaCl 乙醇/酒精/C2H5OH 乙酸/醋酸/CH3COOH 甲烷/CH4
+        二氧化碳/CO2 一氧化碳/CO 氨/NH3 水/H2O 过氧化氢/H2O2
+        氧气/O2 臭氧/O3 氮气/N2 氢气/H2 硫酸/H2SO4 硝酸/HNO3 磷酸/H3PO4`),
+      "物理":rows(`
+        功率/瓦特/W 频率/赫兹/Hz 力/牛顿/N 压强/帕斯卡/Pa 能量/焦耳/J
+        电流/安培/A 电荷量/库仑/C 电压/伏特/V 电容/法拉/F 电阻/欧姆/Ω
+        电感/亨利/H 磁通量/韦伯/Wb 磁感应强度/特斯拉/T 质量/千克/kg 时间/秒/s`),
+      "数学":rows(`
+        质数/素数 约数/因数 圆周率/圆周长与直径之比/π 直角/九十度
+        直径/半径的两倍 众数/出现次数最多的数 空集/没有元素的集合 斜率/倾斜角的正切`),
+      "华人数学家":rows(`刘徽/割圆术 华罗庚/统筹法/优选法 陈景润/陈氏定理/哥德巴赫猜想`),
+      "外国数学家":rows(`欧拉/七桥问题 高斯/数学王子 费马/费马大定理 怀尔斯/费马大定理`)
+    },
+    mathematicians: words(`
+      刘徽 赵爽 祖冲之 祖暅 李淳风 贾宪 秦九韶 杨辉 李冶 朱世杰 程大位 徐光启 梅文鼎 李善兰
+      华罗庚 陈景润 陈省身 苏步青 熊庆来 陈建功 江泽涵 冯康 吴文俊 许宝騄 丘成桐 陶哲轩 张益唐
+      王元 王虹 邓煜 田刚 田野 文兰 江松 汤涛 林群 李骏 张平 包刚 陈木法 陈恕行 陈永川
+      陈志明 戴彧虹 鄂维南 方复全 郭柏灵 洪家兴 姜伯驹 李安民 李大潜 励建书 刘建亚 刘若川
+      龙以明 马志明 莫毅明 彭实戈 阮勇斌 沈维孝 孙斌勇 王诗宬 王梓坤 席南华 夏道行 严加安
+      叶向东 袁亚湘 张恭庆 张继平 张平文 张伟平 周向宇`),
+    foreignMath: words(`欧拉 高斯 牛顿 莱布尼茨 费马 笛卡尔 伽罗瓦 欧几里得 阿基米德 毕达哥拉斯
+      柯西 拉格朗日 拉普拉斯 黎曼 希尔伯特 庞加莱 康托尔 哥德尔 诺特 图灵 帕斯卡 傅里叶
+      贝叶斯 维纳 纳什 阿贝尔 哈代 怀尔斯 罗素 拉马努金 冯诺依曼`),
+    maths: words(`
+      整数 奇数 偶数 质数 素数 合数 分数 小数 余数 负数 正数 实数 虚数 复数 倒数 约数 倍数
+      因数 因式 底数 指数 对数 平方 立方 方根 开方 根式 比例 比值 等式 恒等式 不等式
+      方程 方程组 函数 常数 变量 自变量 定义域 值域 单调性 周期 映射 数列 通项 极限 导数
+      微分 积分 极值 零点 切线 弧长 半径 直径 圆心 周长 面积 体积 表面积 圆周率
+      直线 线段 射线 直角 锐角 钝角 对角线 平行 垂直 对称 全等 相似 垂线 中线 边长
+      三角形 矩形 菱形 梯形 椭圆 双曲线 抛物线 圆锥 圆柱 球体 坐标 原点 向量 矩阵 行列式
+      集合 元素 子集 空集 交集 并集 补集 全集 命题 定理 公理 推论 反证法 归纳法
+      排列 组合 概率 频率 期望 方差 均值 样本 总体 中位数 众数 代数 几何 拓扑 数论`),
+    physics: words(`
+      力学 运动 静止 位移 路程 速度 速率 加速度 质量 密度 惯性 动量 冲量 动能 势能 能量 功率
+      重力 引力 弹力 压力 压强 浮力 阻力 拉力 合力 分力 力矩 杠杆 支点 平衡 摩擦力 向心力
+      振动 振幅 周期 频率 共振 波长 波速 波峰 波谷 声波 声速 音调 响度 音色 回声 超声波
+      热量 热能 内能 温度 比热 热容 热传递 熔化 凝固 汽化 液化 蒸发 升华 凝华 沸腾 熔点 沸点
+      光速 光源 光线 光谱 光子 激光 反射 折射 色散 干涉 衍射 偏振 透镜 焦点 焦距 成像 物距 像距
+      电学 电场 磁场 电荷 电量 电流 电压 电阻 电容 电势 电路 电源 电池 电功 电能 导体 绝缘体
+      半导体 串联 并联 短路 断路 静电 电磁波 磁通量 感应 电感 磁极 磁力 电动势 交流电 直流电
+      原子 分子 电子 质子 中子 离子 粒子 量子 夸克 原子核 能级 射线 衰变 裂变 聚变 辐射 真空
+      相对论 参考系 波动 阻尼 超导 光电效应 万有引力 电磁感应`),
+    chemistry: words(`
+      元素 原子 分子 离子 电子 质子 中子 原子核 同位素 离子键 共价键 化学键 化合价 摩尔
+      单质 化合物 混合物 纯净物 有机物 无机物 氧化物 酸碱 盐类 晶体 晶格 胶体 颗粒 沉淀
+      溶液 溶剂 溶质 溶解 溶度积 溶解度 浓度 饱和 稀释 结晶 蒸馏 分馏 蒸发 过滤 萃取 洗涤
+      氧化 还原 化合 分解 置换 复分解 水解 电离 电解 中和 燃烧 腐蚀 催化 催化剂 反应物 生成物
+      加成 取代 消去 聚合 加聚 缩聚 酯化 皂化 氢化 脱水 裂解 裂化 同分异构 同素异形体
+      氢气 氧气 氮气 氯气 臭氧 氨气 甲烷 乙烷 丙烷 乙烯 乙炔 甲苯 苯酚 甲醇 乙醇 乙酸 乙醛
+      硫酸 盐酸 硝酸 磷酸 碳酸 醋酸 氨水 双氧水 二氧化碳 一氧化碳 氯化钠 碳酸钙 石灰水
+      烧碱 纯碱 小苏打 胆矾 明矾 石墨 金刚石 水银 酒精 葡萄糖 蔗糖 淀粉 蛋白质 氨基酸 油脂
+      合金 塑料 纤维 橡胶 试管 烧杯 烧瓶 漏斗 量筒 滴管 指示剂 试剂 试纸 石蕊 酚酞`)
+  };
+};
+
+;
+"use strict";
+// Only the named domain is opened. A match is a clue, never an accepted answer.
+window.DengmiCore = window.DengmiCore || {};
+window.DengmiCore.knowledge = function ({Coach,norm,grids}) {
+const lex=window.DengmiCore.lexicon();
+const {elements,symbols,seasons,heroes,kingdom,poets}=lex;
+const names=rows=>rows.map(row=>row[0]);
+const aliasMap=new Map(lex.aliases.map(([n,...a])=>[n,a]));
+const details={
+  "化学元素":elements, "节气":seasons,
+  "水浒人物":names(heroes), "水浒绰号":heroes.map(r=>r[1]), "梁山星号":heroes.map(r=>r[2]),
+  "三国人物":names(kingdom), "三国表字":kingdom.map(r=>r[1]),
+  "唐代作者":poets.filter(r=>r[0]==="唐").map(r=>r[1]),
+  "宋代作者":poets.filter(r=>r[0]==="宋").map(r=>r[1]),
+  "华人数学家":lex.mathematicians, "外国数学家":lex.foreignMath,
+  "数学":lex.maths, "物理":lex.physics, "化学":lex.chemistry
+};
+const layouts=new Map();
+for(const group of grids?.classes||[])for(const s of group.grids){
+  const m=/^([^()]+)\((.+)\)$/.exec(s);
+  if(m)layouts.set(m[1].endsWith("谜")?m[1]:m[1]+"格",m[2]);
+}
+const otherNames=new Map([["乙上格","调首格"],["掉首格","调首格"],["乙下格","调尾格"],
+  ["掉尾格","调尾格"],["乙中格","蕉心格"]]);
+const allNames=[...layouts.keys(),...otherNames.keys()].sort((a,b)=>b.length-a.length);
+function gridOf(p){
+  const s=(p.cat||"")+" "+(p.hint||"");
+  const found=allNames.find(g=>s.includes(g)||g.endsWith("格")&&g.slice(0,-1)===p.hint);
+  return otherNames.get(found)||found;
+}
+function domain(p){
+  const cat=norm(p.cat).replace(/[《》]/g,"");
+  if(/篇名|诗句|名句|诗名|词牌|作品|书名|标题|地名|歇后语|俗语|成语|台词|歌名|剧名/.test(cat))return [];
+  if(/(?:水浒|水滸|梁山|泊人|泊将)/.test(cat))
+    return [/绰号|外号|诨号/.test(cat)?"水浒绰号":/星号|星名/.test(cat)?"梁山星号":"水浒人物"];
+  if(/三国|三國/.test(cat))return [/(表字|人物的?字|人之字|人字)(?:一|1|$)/.test(cat)?"三国表字":"三国人物"];
+  if(/(?:唐宋|唐|宋|古)代?(?:诗人|文人|诗词人|文学家|作家)|宋代?词人|^(?:打|猜)?(?:[二三两23]字)?诗人/.test(cat)){
+    if(/唐/.test(cat)&&!/宋/.test(cat))return ["唐代作者"];
+    if(/宋/.test(cat)&&!/唐/.test(cat))return ["宋代作者"];
+    return ["唐代作者","宋代作者"];
+  }
+  if(/数学家/.test(cat)){
+    if(/外国|国外|西方|外籍/.test(cat))return ["外国数学家"];
+    if(/中国|我国|华人|国内/.test(cat))return ["华人数学家"];
+    return ["华人数学家","外国数学家"];
+  }
+  if(/节气/.test(cat))return ["节气"];
+  if(/化学元素|^(?:打|猜)?(?:一|1|一字|1字)?元素(?:名|名称|符号)?(?:一|1)?$/.test(cat))return ["化学元素"];
+  if(/学家|科学家|人物|人名|奖|符号|单位|仪器名|学者|作者|院士|著作/.test(cat))return [];
+  if(/物理/.test(cat))return ["物理"];
+  if(/化学/.test(cat))return ["化学"];
+  if(/数学/.test(cat))return ["数学"];
+  return [];
+}
+function groups(p,extra){
+  const selected=domain(p);
+  if(selected.length)return selected.map(k=>[k,{entries:details[k]}]);
+  // Unscoped legacy examples include titles and multi-answer strings. Don't use them as a people index.
+  return Object.entries(extra?.dicts||{}).filter(([k,d])=>
+    !["历史人物","数学家","物理","化学"].includes(k)&&new RegExp(d.trigger).test(p.cat||""));
+}
+function serial(s){
+  if(/^[1-9]\d?$/.test(s))return Number(s);
+  const digits="零一二三四五六七八九";
+  if(s.length===1 && s!=="十")return digits.indexOf(s);
+  const m=/^(二?)十([一二三四五六七八九]?)$/.exec(s);
+  return m?(m[1]?20:10)+digits.indexOf(m[2]||"零"):-1;
+}
+function references(p,map){
+  const cat=norm(p.cat), face=norm(p.face), grid=gridOf(p), selected=domain(p), notes=[];
+  if(grid)notes.push(grid+"："+layouts.get(grid)+"。先保留原底，再写变读。");
+  if(!face || face.length>100 || !selected.length)return notes;
+  const hits=[];
+  const match=(words,detail)=>{
+    for(const word of words){
+      if(word.length>=2 && face.includes(word)){hits.push({word,detail});break;}
+    }
+  };
+  const exact=String(p.face||"").normalize("NFKC").replace(/\s/g,"");
+  for(const type of selected){
+    for(const row of lex.relations[type]||[]){
+      const key=row.find(w=>w===exact)||row.find(w=>/^\p{Script=Han}{2,}$/u.test(w)&&face.includes(w));
+      if(!key)continue;
+      const label=type==="物理"?"物理量与单位":type==="化学"?"化学名称与式":type==="数学"?"数学关联":"人物与相关线索";
+      hits.push({word:key,detail:label+" "+row.join(" / ")});
+    }
+    if(/水浒|梁山/.test(type)){
+      for(const [name,nick,star] of heroes){
+        const alts=aliasMap.get(name)||[];
+        const keys=[nick,star,name,...alts];
+        const via=alts.find(a=>face.includes(a));
+        match(keys,"《水浒传》"+star+" · "+nick+" · "+name+(via?"（"+via+"）":""));
+      }
+    }else if(/三国/.test(type)){
+      for(const [name,...zi] of kingdom)match([name,...zi],"三国人物 "+name+"，字"+zi.join("／"));
+    }else if(/代作者/.test(type)){
+      for(const [era,name,...keys] of poets){
+        if(!type.startsWith(era))continue;
+        const via=keys.find(a=>face.includes(a));
+        match([name,...keys],era+"代 "+name+"，字、号或称谓有"+(via||keys.slice(0,2).join("、")));
+      }
+    }else if(type==="节气"){
+      const pos=/^(?:从立春算起)?第([一二三四五六七八九十\d]+)个?(?:节气)?$/.exec(face);
+      let i=pos?serial(pos[1])-1:-1;
+      for(const [j,s] of seasons.entries()){
+        if(!face.includes(s))continue;
+        if(face===s+"之后"||face===s+"后一个节气"||face===s+"下一节气")i=(j+1)%24;
+        else if(face===s+"之前"||face===s+"前一个节气"||face===s+"上一节气")i=(j+23)%24;
+      }
+      if(seasons[i])notes.push("以立春起算，第"+(i+1)+"个节气为"+seasons[i]+"。");
+    }else if(type==="化学元素"){
+      const m=/^(?:原子序数(?:为|是)?|第)?([1-9]\d{0,2})(?:号)?(?:元素)?$/.exec(face);
+      const sym=/^(?:元素符号(?:为|是)?)?([A-Z][a-z]?)$/.exec(face);
+      const i=m?Number(m[1])-1:sym?symbols.indexOf(sym[1]):elements.indexOf(face);
+      if(elements[i])notes.push("原子序数 "+(i+1)+"，元素 "+elements[i]+"，符号 "+symbols[i]+"。");
+    }
+  }
+  // Keep the longest clue first. E.g. 小李广 should not activate unrelated partial names.
+  const kept=[];
+  for(const hit of hits.sort((a,b)=>b.word.length-a.word.length)){
+    if(kept.some(w=>w!==hit.word&&w.includes(hit.word)))continue;
+    notes.push(hit.detail);kept.push(hit.word);
+    if(kept.length===2)break;
+  }
+  if(!hits.length && ((!grid&&/谐音|同音/.test(p.hint))||grid==="梨花格") && !/符号/.test(cat)){
+    const readings=c=>new Set([map?.[c]?.[1],Coach.POLY[c]].join("/").normalize("NFC").replaceAll("ɡ","g").split(/[\s,，/]+/).filter(Boolean));
+    const src=Array.from(face,readings), n=Coach.lengthOf(cat);
+    if(src.length>=2 && src.length<=5 && (!n||n===src.length) && src.every(s=>s.size)){
+      const sounds=selected.flatMap(k=>details[k]).filter(w=>Array.from(w).length===src.length &&
+        Array.from(w).every((c,i)=>!face.includes(c)&&Array.from(readings(c)).some(y=>src[i].has(y))));
+      if(sounds.length)notes.push("逐字同音同调候选："+sounds.slice(0,3).join("、")+"。核对多音字语境。");
+    }
+  }
+  return [...new Set(notes)].slice(0,3);
+}
+
+// Exact multiset matching. Each occurrence is consumed once. Do not guess a missing IDS.
+const sig=arr=>[...arr].sort().join("");
+function piece(c,map){
+  const ids=map?.[c]?.[2];
+  return ids && /^[⿰⿱]\p{Script=Han}{2}$/u.test(ids)?Array.from(ids).slice(1):null;
+}
+function inventory(p,map){
+  const face=norm(p.face);
+  if(!map || face.length>24 || !domain(p).length || gridOf(p) || /谐音|同音|会意|用典|象形|字谜格|方位/.test(p.hint)||/符号/.test(p.cat))return;
+  // A group with a shared command, e.g. 去…头, 脱…始. Keep any literal outside the group.
+  const m=/^(\p{Script=Han}{0,2}?)(?:各去|同去|去掉|脱去|去|脱|削)(\p{Script=Han}{2,5}?)(?:之|的)?(头|首|始|尾|末)(?:化|重组|组合|合成|合一|相合|成)?$/u.exec(face);
+  if(m){
+    const left=Array.from(m[1]), steps=[];
+    const keep=/头|首|始/.test(m[3])?1:0;
+    for(const c of m[2]){
+      const pair=piece(c,map);
+      if(!pair)return;
+      left.push(pair[keep]);
+      steps.push(c+"去"+pair[1-keep]+"余"+pair[keep]);
+    }
+    return {left,why:steps.join("、")+(m[1]?"，保留"+m[1]:""),cut:true};
+  }
+  if(/离合|拆字|拼合|组字/.test(p.hint)&&/^\p{Script=Han}{2,8}$/u.test(face))
+    return {left:Array.from(face),why:"取全部字料",cut:false};
+}
+function assembly(word,left,map){
+  const parts=Array.from(word,c=>piece(c,map));
+  if(parts.some(x=>!x)||sig(parts.flat())!==sig(left))return "";
+  return Array.from(word,(c,i)=>parts[i].join("+")+"＝"+c).join("、");
+}
+function calculate(p,map){
+  const items=[], plan=inventory(p,map);
+  if(!plan)return items;
+  const n=Coach.lengthOf(p.cat), face=norm(p.face);
+  for(const name of domain(p)){
+    for(const word of details[name]){
+      const letters=Array.from(word);
+      if(letters.length*2!==plan.left.length || n && letters.length!==n || letters.some(c=>face.includes(c)))continue;
+      const proof=assembly(word,plan.left,map);
+      if(proof)items.push({answer:word,proof:plan.why+"。"+proof+"（"+name+"，须核实词义）"});
+    }
+  }
+  return items;
+}
+// Advisory only. Category membership or a correct transposition alone is not proof of the answer.
+function reading(g,answer){
+  const a=Array.from(answer), n=a.length;
+  const swap=(i,j)=>{[a[i],a[j]]=[a[j],a[i]];return a.join("")};
+  switch(g){
+    case "秋千格":return n===2?swap(0,1):"";
+    case "卷帘格":return n>=3?a.reverse().join(""):"";
+    case "上楼格":return n>=3?a[n-1]+a.slice(0,-1).join(""):"";
+    case "下楼格":return n>=3?a.slice(1).join("")+a[0]:"";
+    case "上下楼格":return n>=3?swap(0,n-1):"";
+    case "调首格":return n>=3?swap(0,1):"";
+    case "调尾格":return n>=3?swap(n-2,n-1):"";
+    case "蕉心格":return n>=4 && n%2===0?swap(n/2-1,n/2):"";
+    case "双钩格":return n===4?a.slice(2).concat(a.slice(0,2)).join(""):"";
+    case "脱帽格":return n>=2?a.slice(1).join(""):"";
+    case "脱靴格":return n>=2?a.slice(0,-1).join(""):"";
+    case "解带格":if(n<3||n%2===0)return "";a.splice((n-1)/2,1);return a.join("");
+  }
+}
+function audit(p,r,map){
+  const answer=norm(r.answer), notes=[];
+  if(!answer)return notes;
+  const g=gridOf(p), types=domain(p);
+  if(g){
+    const expect=reading(g,answer);
+    const report=[r.grid,r.reassembly,r.check,...(Array.isArray(r.steps)?r.steps:[]).map(t=>t.detail)].join(" ");
+    const declared=gridOf({hint:r.grid});
+    if(declared && declared!==g)notes.push("所报谜格与指定的"+g+"不符");
+    if(expect==="")notes.push(g+"的字数条件未满足，请核实");
+    else if(expect && !report.split(/\s+/).some(s=>norm(s).includes(expect)))
+      notes.push(g+"应核对变读「"+expect+"」与谜面的关系");
+    else if(!expect && !declared && !gridOf({hint:report}))notes.push("请说明"+g+"如何变读扣面");
+  }
+  if(types.includes("节气")&&Array.from(answer).length===2&&!seasons.includes(answer))
+    notes.push("未在二十四节气中找到该名称，请核对谜目");
+  if(types.includes("化学元素")&&!/符号/.test(p.cat)&&Array.from(answer).length===1&&!elements.includes(answer))
+    notes.push("未在简体元素名中找到该字，请核对用字");
+  if(!g && !/谐音|同音|离合|拆字|增损|会意/.test(p.hint)){
+    const f=norm(p.face),type=types[0];
+    // Only request another look for an exact alias, never for a substring or an absent person.
+    const rows=type==="三国人物"?kingdom:type==="水浒人物"?heroes:[];
+    const direct=rows.find(([name,...keys])=>keys.includes(f) || type==="水浒人物" && aliasMap.get(name)?.includes(f));
+    if(direct && answer!==direct[0] && (!Coach.lengthOf(p.cat)||Coach.lengthOf(p.cat)===Array.from(direct[0]).length))
+      notes.push("整面恰为另一人物的称谓，需解释别解或核对姓名");
+  }
+  const plan=inventory(p,map);
+  if(plan?.cut && !assembly(answer,plan.left,map) && calculate(p,map).length)
+    notes.push("分组去首尾所得部件与候选不符，请核实其他拆法");
+  return notes;
+}
+return {domain,groups,references,calculate,audit,reading,gridOf,details,layouts};
+};
+
+;
+"use strict";
 /* 溪寒灯谜 · validator */
 window.DengmiCore = window.DengmiCore || {};
-window.DengmiCore.validator = function ({Coach,norm,getMap,getEvidence,normalizeSolve,normReassembly,normalizeReflect}) {
+window.DengmiCore.validator = function ({Knowledge,Coach,norm,getMap,getEvidence,normalizeSolve,normReassembly,normalizeReflect}) {
 function strokeNeedOf(cat) {
   var m = String(cat || "").match(/(\d+)\s*[笔画]/);
   if (m) return +m[1];
@@ -740,7 +1123,7 @@ function validateAnalysis(face, cat, r, hint) {
 }
 function solveIssues(r,p,proof=getEvidence().inspect(r,p)) {
   const issues=validateRiddle({face:p.face,answer:r.answer,category:p.cat}).concat(validateAnalysis(p.face,p.cat,r,p.hint));
-  return [...new Set(issues.concat(proof.issues))];
+  return [...new Set(issues.concat(proof.issues,Knowledge.audit(p,r,getMap())))];
 }
 function parseFinal(text, opts) {
   var obj=Coach.parse(text);
@@ -832,7 +1215,7 @@ function messages(p,mode,blocks,gap) {
         rules.push("重复字可试跨句抵消，再拆余字；同一位置不得重复使用。");
     }else if(/成语|会意/.test(hint+cat))rules.push("检查别解、断句和每个语义对应。");
     if(/[笔画]/.test(cat))rules.push("核对指定笔画数。");
-    if(/格/.test(hint))rules.push("有谜格时另写 grid 并核对变换。");
+    if(/格/.test(hint+cat))rules.push("指定谜格时，answer 写原底，grid 写格名和变读结果。");
     if(blocks?.some(b=>b.label==="已审核规律"))rules.push("实际用到的规律编号才填入 usedIds 数组。");
   }
   return [{role:"system",content:rules.join("")},{role:"user",content:clue+data+(gap?"\n"+gap:"")+"\n"+SOLVE_FORMAT}];
@@ -843,7 +1226,7 @@ return {messages,SOLVE_FORMAT,SOLVE_SYSTEM_PROMPT};
 "use strict";
 /* 溪寒灯谜 · hanzi */
 window.DengmiCore = window.DengmiCore || {};
-window.DengmiCore.hanzi = function ({Coach,norm,strokeNeedOf}) {
+window.DengmiCore.hanzi = function ({Knowledge,Coach,norm,strokeNeedOf}) {
 
 const indexes = new WeakMap();
 const token = "([\\p{Script=Han}]{1,4})";
@@ -896,7 +1279,7 @@ function index(map) {
   indexes.set(map,byParts);
   return byParts;
 }
-function solve(p,map,extra,rules=[]) {
+function solve(p,map,extra,rules=[],useTopics=true) {
   const found=new Map(), f=norm(p.face), n=Coach.lengthOf(p.cat), strokes=strokeNeedOf(p.cat);
   if (!f || Array.from(f).length>32) return [];
   function add(answer,proof,ruleId="") {
@@ -953,8 +1336,10 @@ function solve(p,map,extra,rules=[]) {
       }
     }
   }
-  if (n===2 && /离合|拆字|增损/.test(p.hint)) {
-    const dicts=Object.entries(extra?.dicts || {}).filter(([,d])=>new RegExp(d.trigger).test(p.cat));
+  if(useTopics)for(const item of Knowledge.calculate(p,map))add(item.answer,item.proof);
+  if (n===2 && /离合|拆字|增损/.test(p.hint) && !Knowledge.gridOf(p) &&
+      (useTopics || !Knowledge.domain(p).length)) {
+    const dicts=Knowledge.groups(p,extra);
     const words=dicts.flatMap(([,d])=>d.entries || []).filter(w=>Array.from(w).length===2);
     if (words.length) for (const row of Coach.plans(p.face,map)) {
       for (const w of Coach.lookup(row,words,map)) {
@@ -1076,32 +1461,33 @@ return {derive,report,safeguards};
 "use strict";
 /* 溪寒灯谜 · retriever */
 window.DengmiCore = window.DengmiCore || {};
-window.DengmiCore.retriever = function ({Coach,norm,getMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive}) {
+window.DengmiCore.retriever = function ({Knowledge,Coach,norm,getMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive}) {
 function dictHits(p, extra) {
-  if (!extra || !extra.dicts || !p.cat) return "";
-  var out = [], _hanziMap=getMap();
-  Object.keys(extra.dicts).forEach(function (name) {
-    var d = extra.dicts[name];
-    if (!new RegExp(d.trigger).test(p.cat)) return;
-    var faceParts = {};
-    norm(p.face).split("").forEach(function (c) {
-      faceParts[c] = 1;
-      Coach.split(c, _hanziMap).forEach(function (x) { faceParts[x] = 1; });
-    });
-    var needLen = Coach.lengthOf(p.cat);
-    var scored = (d.entries || []).map(function (w) {
-      var score = 0;
-      norm(w).split("").forEach(function (c) {
-        if (faceParts[c]) score += 2;
-        Coach.split(c, _hanziMap).forEach(function (x) { if (faceParts[x]) score += 1; });
-      });
-      if (needLen && Array.from(norm(w)).length !== needLen) score=0;
-      return { w: w, score: score };
-    }).filter(function (x) { return x.score >= 2; })
-      .sort(function (a, b) { return b.score - a.score; }).slice(0, 5);
-    if (scored.length) out.push(name + "词典候选（字形筛选）：" + scored.map(function (x) { return x.w; }).join("、"));
-  });
-  return out.join("\n");
+  if (!p.cat || !/离合|拆字|增损|拼合/.test(p.hint||"") || Knowledge.gridOf(p)) return "";
+  const map=getMap(), face=norm(p.face), n=Coach.lengthOf(p.cat);
+  if(!map||!face||Array.from(face).length>32)return "";
+  const available=Array.from(face).flatMap(c=>[c,...Coach.split(c,map)]);
+  const out=[];
+  for(const [name,d] of Knowledge.groups(p,extra)){
+    for(const word of d.entries||[]){
+      const letters=Array.from(word);
+      if(letters.length>4 || (n&&letters.length!==n) || letters.some(c=>face.includes(c)))continue;
+      const pieces=letters.map(c=>Coach.split(c,map));
+      const pool=available.slice(), hits=[];
+      for(const pair of pieces){
+        const before=hits.length;
+        for(const part of pair){
+          const i=pool.indexOf(part);
+          if(i>=0)hits.push(...pool.splice(i,1));
+        }
+        if(before===hits.length){hits.length=0;break;}
+      }
+      if(new Set(hits).size<2||hits.length<pieces.flat().length*0.7)continue;
+      out.push({word,name,score:hits.length/pieces.flat().length});
+    }
+  }
+  const best=out.sort((a,b)=>b.score-a.score).slice(0,3);
+  return best.length?"部件近似，待核实："+best.map(x=>x.word+"（"+x.name+"）").join("、"):"";
 }
 
 function assistance(p,ctx,local,mode) {
@@ -1117,7 +1503,7 @@ function assistance(p,ctx,local,mode) {
   }
   if (glyph) {
     add("本机候选，须核实",local.slice(0,3).map(x=>x.answer+"："+x.proof).join("\n"),190);
-    add("字形计算",Coach.hanziCalc({...p,face:Array.from(f).slice(0,32).join("")},map),170);
+    if(!(full&&local.length&&Knowledge.domain(p).length))add("字形计算",Coach.hanziCalc({...p,face:Array.from(f).slice(0,32).join("")},map),170);
   }
   if (full) {
     if (enabled) {
@@ -1134,7 +1520,10 @@ function assistance(p,ctx,local,mode) {
         add("已审核规律","["+r.id+"] "+r.rule,170);
       }
     }
-    if(glyph&&!local.length)add("类别词典",dictHits(p,ctx.extra),85);
+    const refs=Knowledge.references(p,map);
+    if(refs.length)add("按题检索的知识线索",refs.join("；"),115);
+    else if(glyph&&!local.length)add("类别词典",dictHits(p,ctx.extra),85);
+    if(refs.length || (local.length && Knowledge.domain(p).length))return {blocks,rules};
     // Require two cues, reject same/contained clues and unreviewed case studies.
     const tags=Coach.features(f,p.hint);
     const similar=(ctx.sims||[]).find(x=>{
@@ -1421,7 +1810,7 @@ return {localPanel,controls,tracePanel,progress};
 };
 
 ;
-/* 溪寒灯谜 v4.1.0 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
+/* 溪寒灯谜 v4.1.1 — AI 解谜助手：方法库 / 大题库（字谜+歇后语分片懒加载）/ 汉字离线校验 / 经验库自学习
 方法数据 window.DENGMI_DATA（build_data.py）；大题库 data/*.json 分片（build_bigdata.py 按需 fetch）；
 经验库 data/learning.json（build_learning.py 从 learn/corpus.json 生成）。无闯关计分。 */
 (function () {
@@ -1502,7 +1891,7 @@ function norm(s) { return String(s || "").replace(/[\s，。、·・；：！？
 
 /* ================= 大数据分片懒加载（v2.1.1） =================
    字谜 27,415 / 歇后语 14,032 / 汉字 16,863 分片存放，首屏不加载； */
-var VER = "4.1.0";
+var VER = "4.1.1";
 /* 缓存拆版（v2.12.3）：题库分片用数据自己的版本，不随 app 升版失效；
    重建大题库（build_bigdata）时同步升 DATA_VER，重建经验库（build_learning）时升 LEARN_VER */
 var DATA_VER = "2.1.0", LEARN_VER = "4.0.1";
@@ -1617,12 +2006,13 @@ function signalHits(face, cat, extra) {
 /* ================= 自学习内核（v2.6.5）：经验库 / 解析理解 / 策略迭代 =================
    用户为谜题补一条解析，系统就要读懂它、把题与解析存进题库，并在之后的解题里调用。 */
 var Core = window.DengmiCore;
+var Knowledge=Core.knowledge({Coach,norm,grids:D.gridLayer});
 var LEARN_KEY = "dengmi_learn";
 var Storage = Core.storage({LEARN_KEY});
 var {store,learnLocal} = Storage;
 var {learnItemsOf,learnTokens,buildLearnModel,learnHint} = Core.learner({norm,faceKey,extractSteps,inferMethods,learnModel,hash8});
 var {validateRiddle,validateAnalysis,solveIssues,parseFinal,strokeNeedOf} =
-  Core.validator({Coach,norm,getMap:()=>_hanziMap,getEvidence:()=>Evidence,normalizeSolve,normReassembly,normalizeReflect});
+  Core.validator({Knowledge,Coach,norm,getMap:()=>_hanziMap,getEvidence:()=>Evidence,normalizeSolve,normReassembly,normalizeReflect});
 var {callLLM,callLLMJSON,llmErrHint} = Core.model({Coach,thinkNote,thinkBegin,thinkFinish,parseFinal,solveIssues});
 var LEARN_STATE = null;      // 学习模型（惰性构建）
 var _learnCorpus = null;     // data/learning.json 中已审核生效的 items
@@ -2325,6 +2715,12 @@ function analysisText(r) {
 /* 从整句输入里拆出谜目与谜面：如“千里牵念情先往 15笔字”“航天员乘飞船，直入太空（7笔字）” */
 function parseQuery(raw, catInput) {
 var q = String(raw || "").trim(), cat = String(catInput || "").trim();
+// Typed titles and pasted titles should access the same domain index.
+if (/[（(【\[]/.test(q) || /\s[两二三四五2-5]字/.test(q)) {
+  const parsed=parsePasteRiddle(q);
+  if(parsed?.cat && !parsed.hint && Knowledge.domain(parsed).length && (!cat || norm(cat)===norm(parsed.cat)))
+    return {face:parsed.face,cat:cat||parsed.cat};
+}
 var m = q.match(/(\d+\s*笔字|打一字|打二字|打三字|打四字|打一成语|打一地名|打一人名|打一人物|打一歌曲|打一动物|打一植物|打一诗词|打一物|谜目[:：]?\s*\S+|[二三四五]字[^\s，。]{1,8}$)/);
 if (m) {
 if (!cat) cat = m[1].replace(/^谜目[:：]?\s*/, "").replace(/\s/g, "");
@@ -3290,6 +3686,8 @@ return "<tr><td>" + u.id + '</td><td><a href="#/unit/' + u.id + '"><b>' + esc(u.
 "</b></a></td><td>" + esc(u.summary) + "</td></tr>";}).join("") + "</table>";
 }
 var secLocal=Panels.localPanel(p,local,!!_hanziMap);
+var facts=Knowledge.references(p,_hanziMap);
+if(facts.length)secLocal+='<div class="notice"><b>按题检索的知识线索</b><br>'+facts.map(x=>esc(x)).join("<br>")+'<br><span class="meta">仅供核对，未计为模型作答。</span></div>';
 secAI+='<h2>智能作答</h2><div id="aiSolve">';
 if (cfg.key) {
 secAI+=Panels.controls();
@@ -3341,16 +3739,16 @@ var activeSolve;
 var _initialRules = [];
 var Prompt=Core.prompt({});
 var {SOLVE_SYSTEM_PROMPT,SOLVE_FORMAT}=Prompt;
-var Hanzi=Core.hanzi({Coach,norm,strokeNeedOf});
+var Hanzi=Core.hanzi({Knowledge,Coach,norm,strokeNeedOf});
 var Evidence=Core.evidence({Coach,Hanzi,norm,getMap:()=>_hanziMap});
 var Adaptive=Core.adaptive({Hanzi,norm,strokeNeedOf});
-var Retriever=Core.retriever({Coach,norm,getMap:()=>_hanziMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive});
+var Retriever=Core.retriever({Knowledge,Coach,norm,getMap:()=>_hanziMap,CORE_OPS,reflectRelevant,learnLocal,Adaptive});
 var dictHits=Retriever.dictHits;
 var Solver=Core.solver({Prompt,Retriever,Evidence,callLLMJSON,solveIssues,thinkBegin,thinkFinish});
 var Panels=Core.panels({esc,Adaptive,Hanzi});
 function localCandidates(p,extra,mode) {
   const rules=mode==="auto"?Adaptive.derive(learnLocal(),_hanziMap,p):[];
-  return Hanzi.solve(p,_hanziMap,extra,rules);
+  return Hanzi.solve(p,_hanziMap,extra,rules,mode==="auto");
 }
 function aiSolve(p, ctx, btn) {
 if (activeSolve) activeSolve.abort();
@@ -3680,6 +4078,11 @@ function viewMethods(qs) {
   app.innerHTML = crumb([["方法库"]]) + "<h1>方法库</h1>" +
     '<p class="lede">全部猜谜方法存放处：七大类 40 法（每法含算子、线索词、校验、例谜）+ 谜格变换层 + 理论单元。' +
     "查到方法后，可跳到题库看本法题，或回 AI 解谜助手用线索词检索。</p>" +
+    '<details><summary>解谜知识库 · 查看分类词表</summary>' +
+    '<p class="meta">按谜目查找。展开一类查看收录词，人物的表字、绰号等关联线索会在本机试解时显示。收录范围有限，没收录的词仍可作答。</p>' +
+    Object.entries(Knowledge.details).map(([name,words])=>
+      "<details><summary>"+esc(name)+"（"+words.length+"）</summary><p>"+esc(words.join("、"))+"</p></details>"
+    ).join("") + '<p><a href="https://github.com/guohs1/xihan-dengmi/blob/main/KNOWLEDGE.md">来源和检索说明</a></p></details>' +
     D.classes.filter(function (c) { return !cls || c.id === cls; }).map(function (c) {
       return "<h2>" + esc(c.name) + "</h2><p class=\"meta\">判定特征：" + esc(c.feature) +
         "<br>常用操作：" + esc(c.ops || "") + "</p>" +
@@ -5714,7 +6117,7 @@ function route() {
 window.addEventListener("hashchange", route);
 /* 自学习内核对外接口：页面内部使用，也便于脚本化导入经验包与自测 */
 window.DengmiLearn = {
-  v4:{Hanzi,Evidence,Adaptive,Prompt,Retriever,Solver,loadHanzi,loadExtra,solveIssues,parseFinal},
+  v4:{Knowledge,Hanzi,Evidence,Adaptive,Prompt,Retriever,Solver,loadHanzi,loadExtra,solveIssues,parseFinal},
   parseEntry: parseEntry, inferMethods: inferMethods, extractSteps: extractSteps,
   validate: validateLearnEntry, add: learnAdd, update: learnUpdate, model: learnModel, hint: learnHint,
   build: buildLearnModel, replay: replayAccuracy, pack: learnPack,

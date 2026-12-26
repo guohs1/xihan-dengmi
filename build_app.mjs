@@ -5,6 +5,8 @@ const inputs = [
   "coach.js",
   "core/model.js",
   "core/learner.js",
+  "core/lexicon.js",
+  "core/knowledge.js",
   "core/validator.js",
   "core/storage.js",
   "core/prompt.js",
