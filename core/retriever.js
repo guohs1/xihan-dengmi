@@ -43,7 +43,7 @@ function assistance(p,ctx,local,mode) {
   }
   if (glyph) {
     add("本机候选，须核实",local.slice(0,3).map(x=>x.answer+"："+x.proof).join("\n"),190);
-    if(!(full&&local.length&&Knowledge.domain(p).length))add("字形计算",Coach.hanziCalc({...p,face:Array.from(f).slice(0,32).join("")},map),170);
+    if(!(full&&local.length&&(Knowledge.domain(p).length||local.some(x=>x.learnedTerm))))add("字形计算",Coach.hanziCalc({...p,face:Array.from(f).slice(0,32).join("")},map),170);
   }
   if (full) {
     if (enabled) {
@@ -63,7 +63,7 @@ function assistance(p,ctx,local,mode) {
     const refs=Knowledge.references(p,map);
     if(refs.length)add("按题检索的知识线索",refs.join("；"),115);
     else if(glyph&&!local.length)add("类别词典",dictHits(p,ctx.extra),85);
-    if(refs.length || (local.length && Knowledge.domain(p).length))return {blocks,rules};
+    if(refs.length || local.some(x=>x.learnedTerm) || (local.length && Knowledge.domain(p).length))return {blocks,rules};
     // Require two cues, reject same/contained clues and unreviewed case studies.
     const tags=Coach.features(f,p.hint);
     const similar=(ctx.sims||[]).find(x=>{

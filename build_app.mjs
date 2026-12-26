@@ -7,6 +7,8 @@ const inputs = [
   "core/learner.js",
   "core/lexicon.js",
   "core/knowledge.js",
+  "core/research.js",
+  "core/source.js",
   "core/validator.js",
   "core/storage.js",
   "core/prompt.js",
