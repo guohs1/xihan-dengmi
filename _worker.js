@@ -2,9 +2,7 @@
 /* Cloudflare Pages Function: POST /api/llm
    BYOK 代理：用户自带 Key，只过路转发给模型厂商，不落盘、不记录 Key。
    基本防护：仅 https、拦截内网地址、参数校验、单 IP 内存限流（尽力而为）。
-   v2.3.0：支持 stream:true 透传 SSE（边生成边回，避免推理模型慢导致整段超时 502）；
-   超时分首字（55s 无响应头）与流式空闲（45s 无新数据）两段；
-   上游非 JSON / 5xx 时把上游状态码与响应摘要带回前端，不再吞成笼统错误。 */
+   relay=sse-v1 先发保活帧。旧客户端沿用 HTTP 状态码及原响应类型。 */
 
 const hits = new Map(); // ip -> [timestamps]（单实例内存，冷启动即清）
 const LIMIT = 20, WINDOW_MS = 60_000;
@@ -26,7 +24,7 @@ function snippet(text) {
 }
 /* 上游出错/非 JSON：透传状态码 + 摘要，前端据此分类提示 */
 function upstreamError(status, text, note) {
-  const sn = snippet(text);
+  const sn = status>=500 || /^\s*</.test(text) ? "" : snippet(text);
   const code = status >= 400 && status <= 599 ? status : 502;
   return json({
     error: {
@@ -35,6 +33,128 @@ function upstreamError(status, text, note) {
       upstream_snippet: sn,
     },
   }, code);
+}
+
+// Opt-in envelope. Only complete SSE lines are forwarded, so a heartbeat cannot
+// split a UTF-8 code point or JSON payload. Upstream deadlines ignore our pulses.
+function relaySSE(forward, ctrl, clientSignal) {
+  const {readable,writable}=new TransformStream();
+  const writer=writable.getWriter(),encoder=new TextEncoder();
+  let reader,timeout,heartbeat,deadline,stage="headers",expired="",closed=false;
+  const send=s=>writer.write(encoder.encode(s));
+  const event=obj=>send("data: "+JSON.stringify(obj)+"\n\n");
+  function clear(){
+    clearTimeout(timeout);clearTimeout(deadline);clearInterval(heartbeat);
+    clientSignal?.removeEventListener("abort",cancel);
+  }
+  function cancel(){
+    if(closed)return;
+    closed=true;clear();ctrl.abort();
+    reader?.cancel().catch(()=>{});
+    writer.abort().catch(()=>{});
+  }
+  function expire(kind){
+    if(closed||expired)return;
+    expired=kind;
+    ctrl.abort();
+    reader?.cancel().catch(()=>{});
+  }
+  function arm(phase,ms){
+    stage=phase;clearTimeout(timeout);
+    timeout=setTimeout(()=>expire(phase),ms);
+  }
+  function check(){
+    if(expired||closed)throw Error("stopped");
+  }
+  async function pump(){
+    try{
+      await send(": connected\n\n");
+      check();
+      let writing=false;
+      heartbeat=setInterval(()=>{
+        if(writing||closed)return;
+        writing=true;
+        send(": keep-alive\n\n").catch(cancel).finally(()=>{writing=false});
+      },10000);
+      deadline=setTimeout(()=>expire("total"),240000);
+      arm("headers",120000);
+      const res=await forward();
+      check();
+      const ct=(res.headers.get("content-type")||"").toLowerCase();
+      if(!res.ok){
+        const status=res.status>=400?res.status:502;
+        const retry=Number(res.headers.get("Retry-After"));
+        let message=res.status<400?"上游返回重定向，已拒绝跟随":"上游接口报错";
+        if(status>=500||!ct.includes("json"))res.body?.cancel().catch(()=>{});
+        else {
+          const obj=await res.json().catch(()=>null);
+          check();
+          const detail=obj?.error?.message||obj?.message;
+          if(typeof detail==="string"&&!/<[a-z!]/i.test(detail))message=snippet(detail);
+        }
+        await event({error:{message,status,stage:"upstream",retryAfter:retry>0?retry:0}});
+        return;
+      }
+      if(!res.body||!ct.includes("text/event-stream")){
+        arm("body",120000);
+        const obj=await res.json().catch(()=>null);
+        check();
+        if(!obj?.choices?.length&&!obj?.error){
+          await event({error:{status:502,stage:"format",message:"上游未返回有效模型数据"}});
+          return;
+        }
+        await event(obj);
+        await send("data: [DONE]\n\n");
+        return;
+      }
+      reader=res.body.getReader();
+      const decoder=new TextDecoder();
+      let buffer="",started=false;
+      arm("first",120000);
+      for(;;){
+        const {value,done}=await reader.read();
+        check();
+        buffer+=decoder.decode(value,{stream:!done});
+        const lines=buffer.split("\n");
+        buffer=done?"":lines.pop();
+        if(buffer.length>4194304)throw Error("frame");
+        for(const line of lines){
+          const clean=line.trim();
+          if(!clean.startsWith("data:"))continue;
+          const data=clean.slice(5).trim();
+          if(!data)continue;
+          if(!started){stage="idle";started=true}
+          arm("idle",90000);
+          await send("data: "+data+"\n\n");
+          if(data==="[DONE]")return;
+        }
+        if(done)return;
+      }
+    }catch{
+      if(!closed)await event({error:{
+        status:expired?504:502,stage:expired||stage,
+        message:expired?"代理等待上游超时":"上游连接中断"
+      }}).catch(()=>{});
+    }finally{
+      clear();
+      if(!closed){
+        closed=true;
+        reader?.cancel().catch(()=>{});
+        await writer.close().catch(()=>{});
+      }
+    }
+  }
+  writer.closed.catch(cancel);
+  if(clientSignal?.aborted)cancel();
+  else {
+    clientSignal?.addEventListener("abort",cancel,{once:true});
+    pump().catch(cancel);
+  }
+  return new Response(readable,{headers:{
+    "Content-Type":"text/event-stream; charset=utf-8",
+    "Cache-Control":"no-store, no-transform",
+    "X-Accel-Buffering":"no"
+  }});
 }
 
 async function onRequestPost({ request }) {
@@ -65,13 +185,7 @@ async function onRequestPost({ request }) {
     return json({ error: { message: "只允许公网 https 接口" } }, 400);
 
   const ctrl = new AbortController();
-  let timer = setTimeout(() => ctrl.abort(), wantStream ? FIRST_BYTE_MS : NONSTREAM_MS);
-  const armIdle = () => { // 流式：每收到一块数据重置空闲计时
-    clearTimeout(timer);
-    timer = setTimeout(() => ctrl.abort(), STREAM_IDLE_MS);
-  };
-  try {
-    const res = await fetch(url.toString(), {
+  const forward=()=>fetch(url.toString(), {
       method: "POST",
       // v2.12.1：不能用 redirect:"error"——本站 Pages 兼容日期早于 2026-12-22 时
       // Workers 构造 Request 即抛 TypeError，请求根本发不到上游（线上全量 502）。
@@ -88,6 +202,14 @@ async function onRequestPost({ request }) {
           (body?.reasoning && ["low","medium","high"].includes(body.reasoning.effort))
             ? { reasoning: { effort: body.reasoning.effort, exclude: body.reasoning.exclude === true }, enable_thinking: false } : {})),
     });
+  if(body.relay==="sse-v1")return relaySSE(forward,ctrl,request.signal);
+  let timer = setTimeout(() => ctrl.abort(), wantStream ? FIRST_BYTE_MS : NONSTREAM_MS);
+  const armIdle = () => { // 流式：每收到一块数据重置空闲计时
+    clearTimeout(timer);
+    timer = setTimeout(() => ctrl.abort(), STREAM_IDLE_MS);
+  };
+  try {
+    const res = await forward();
     if ([301, 302, 303, 307, 308].includes(res.status)) {
       clearTimeout(timer);
       try { await res.body?.cancel(); } catch {}

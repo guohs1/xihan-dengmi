@@ -3,6 +3,21 @@
 window.DengmiCore = window.DengmiCore || {};
 window.DengmiCore.model = function ({Coach,thinkNote,thinkBegin,thinkFinish,parseFinal,solveIssues}) {
 function llmSnippet(t) { return String(t || "").replace(/\s+/g, " ").trim().slice(0, 200); }
+function responseError(status,detail,phase,retry){
+  const timeout=[408,504,524].includes(status);
+  const where={
+    headers:"站点代理等待上游响应头超时",first:"上游已连接，但未及时返回首个数据分片",
+    body:"站点代理等待上游完整正文超时",idle:"上游数据流等待超时",
+    total:"单次请求已达代理总时限",upstream:"上游网关超时",client:"浏览器等待响应超时"
+  };
+  const safe=typeof detail==="string"&&!/<[a-z!]/i.test(detail)?llmSnippet(detail):"";
+  const text=timeout?(where[phase]||"网关超时，未收到完整作答"):
+    status>=500?(phase==="format"?"上游响应格式异常":"网关或上游服务暂时不可用"):
+    safe||"接口请求未成功";
+  const suffix=phase==="client"?"":"（HTTP "+status+"）";
+  return Object.assign(new Error(text+suffix),{status,code:timeout?"TIMEOUT":"HTTP_ERROR",
+    retryAfter:Math.max(0,Number(retry)||0),noReplay:timeout||status===502||status===503});
+}
 /* Only assistant text is an answer. Never promote hidden reasoning or arbitrary tool output. */
 function llmText(v) {
   if (typeof v==="string") return v;
@@ -64,6 +79,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
       payload = { model: cfg.model, messages: messages, temperature: 0.25,
                   max_tokens: tokens || maxTokens || 600, stream: !!stream };
     }
+    if(cfg.mode==="proxy"&&(onDelta||cfg._relay))payload.relay="sse-v1";
     if (withReasoning) { payload.reasoning = { effort: "low", exclude: true }; payload.enable_thinking = false; }
     var ctrl = ("AbortController" in window) ? new AbortController() : null;
     if(ctrl && cfg._signal) cfg._signal.addEventListener("abort",()=>ctrl.abort(),{once:true});
@@ -85,18 +101,15 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
         return readSSE(res, arm, onDelta);
       return res.text().then(function (txt) {
         clearTimeout(timer);
-        var j; try { j = JSON.parse(txt); }
-        catch (e) {
-          throw new Error("响应不是 JSON（HTTP " + res.status + "）" +
-            (llmSnippet(txt) ? "：" + llmSnippet(txt) : ""));
+        let j;
+        try {j=JSON.parse(txt)}catch{}
+        if(!res.ok||j?.error){
+          const status=res.ok?(Number(j.error.status)||502):res.status;
+          throw responseError(status,j?.error?.message||j?.message||j?.error,
+            j?.error?.upstream_status?"upstream":"",res.headers?.get("Retry-After"));
         }
-        if (!res.ok) {
-          var em = (j.error && (j.error.message || j.error)) || j.message || ("HTTP " + res.status);
-          if (typeof em !== "string") em = JSON.stringify(em);
-          var _e = new Error(em + "（HTTP " + res.status + "）"); _e.status = res.status;
-          var _ra = res.headers && res.headers.get("Retry-After");
-          if (_ra) _e.retryAfter = parseFloat(_ra) || 0;
-          throw _e;
+        if(!j||typeof j!=="object"){
+          throw Object.assign(new Error("接口未返回 JSON 或流式数据（HTTP "+res.status+"）"),{noReplay:true});
         }
         recordUsage(j.usage);
         var choice=j.choices?.[0];
@@ -106,7 +119,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
       });
     }).catch(function(err) {
       if (err?.name==="AbortError" && !cfg._signal?.aborted)
-        throw new Error("请求超时：模型长时间无响应（HTTP 504）");
+        throw responseError(504,"","client");
       throw err;
     }).finally(function(){arm(true);});
   }
@@ -116,13 +129,14 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
     function handleLine(line) {
       if (done) return;
       line=line.trim();
+      if(line.startsWith(":")){if(!content&&!snapshot&&!reasoning&&onDelta)onDelta("","");return}
       if (!line.startsWith("data:")) return;
       var data=line.slice(5).trim();
       if (data==="[DONE]") { done=true; return; }
       if (!data) return;
       var j;
       try { j=JSON.parse(data); } catch (_) { return; }
-      if (j.error) throw new Error(String(j.error.message || j.error)+"（流式中途报错）");
+      if(j.error)throw responseError(Number(j.error.status)||502,j.error.message||j.error,j.error.stage,j.error.retryAfter);
       recordUsage(j.usage);
       var ch=j.choices?.[0];
       if (!ch) return;
@@ -175,7 +189,8 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
   var got = false, userOnDelta = onDelta;
   if (onDelta) onDelta = function (c,r) { if (c || r) got=true; userOnDelta(c,r); };
   return tryAttempt(!!onDelta).catch(function (err) {
-    if (cfg._signal?.aborted || err.code==="FILTERED") throw err;
+    if (got&&!err.code)err.noReplay=true;
+    if (cfg._signal?.aborted || err.noReplay || err.code==="FILTERED") throw err;
     if (err.code==="EMPTY_CONTENT" || err.code==="OUTPUT_LIMIT") {
       // Assisted modes spend the next slot on a changed prompt, never on an identical replay.
       if (cfg._budget?.assistNext) throw err;
@@ -193,7 +208,7 @@ function callLLMOnce(cfg, messages, maxTokens, onDelta) {
 }
 
 /* ===== 统一模型调用层 v2.6.5（借鉴 WeduBoard MODEL-CALLS）=====
-   串行队列+最小间隔防批量限流；429/5xx/超时指数退避重试并遵守 Retry-After； */
+   串行队列+最小间隔防批量限流；限流退避遵守 Retry-After，网关超时不重发； */
 var _llmQueue = Promise.resolve(), _llmLastAt = 0, _paramBadReasoning = {};
 function _sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
 function _isRetryable(e){var m=String((e&&e.message)||e);return (e&&[408,425,429,499,500,502,503,504].indexOf(e.status)>=0)||/429|502|503|504|超时|timed?\s*out|rate limit|限流|Failed to fetch|NetworkError/i.test(m);}
@@ -212,7 +227,7 @@ function _callLLMInner(cfg,messages,maxTokens,onDelta){
     function go(){
       attemptNo++;
       return callLLMOnce(cfg,messages,maxTokens,onDelta).catch(function(err){
-        if (cfg._signal?.aborted || (cfg._budget && !cfg._budget.left)) throw err;
+        if (err.noReplay || cfg._signal?.aborted || (cfg._budget && !cfg._budget.left)) throw err;
         if(_isRetryable(err)&&attemptNo<3){
           var wait=(err&&err.retryAfter)?Math.min(60000,err.retryAfter*1000):Math.min(30000,2000*Math.pow(2,attemptNo-1))+Math.random()*1000;
           if(onDelta)onDelta("（上游限流/故障，"+Math.round(wait/1000)+" 秒后自动重试第 "+attemptNo+" 次…）","");
@@ -226,6 +241,7 @@ function _callLLMInner(cfg,messages,maxTokens,onDelta){
 }
 
 function llmErrHint(err, cfg) {
+  if (err.code==="TIMEOUT") return "已停止自动重发，避免重复计费。稍后可手动重试。";
   if (err.code==="EMPTY_CONTENT") return "接口已响应，但没有可用的最终答案。请查看复盘中的请求记录，或尝试其他模型。";
   if (err.code==="OUTPUT_LIMIT") return "输出达到上限，请缩短提示或选择支持更长输出的模型。";
   if (err.code==="FILTERED") return "本次请求已停止，不会自动重试。";
@@ -243,9 +259,9 @@ function llmErrHint(err, cfg) {
   if (/429|quota|余额|insufficient|rate limit|限流/i.test(m))
     return "额度不足或被限流：查余额/免费额度，或稍后再试。";
   if (/502|503|bad gateway|service unavailable/i.test(m))
-    return "上游接口故障（502/503）：多为模型服务商网关超时或临时故障，不是本站问题。稍后重试；反复出现请换快模型或备用配置。";
+    return "连接未完成，请稍后重试。";
   if (/超时|timed?\s*out|AbortError|504/i.test(m))
-    return "模型响应超时：推理型模型（如 huoshan_glm_5_3）思考久、首字慢。已改流式输出边生成边显示；仍超时请重试，或换快模型（如 deepseek 系列）/在设置里多存一条备用配置切换。";
+    return "响应等待超时，请稍后重试。";
   if (/响应不是 JSON/.test(m))
     return "接口返回的不是 JSON：Base URL 可能填错（应填到 /chat/completions 之前那一段），或上游网关返回了错误页。";
   return "检查 Base URL、模型名、Key 与余额后重试。";
@@ -257,7 +273,7 @@ async function callLLMJSON(cfg, messages, maxTokens, onDelta, opts) {
   if(ctx && !opts.session) ctx.requestCount=0;
   var quick=opts.requireSteps && opts.budget!==3;
   var budget=opts.pool || {left:quick?1:3,recovery:!!quick};
-  cfg=Object.assign({},cfg,{_thinkCtx:ctx,_budget:budget,_signal:opts.signal});
+  cfg=Object.assign({},cfg,{_thinkCtx:ctx,_budget:budget,_signal:opts.signal,_relay:opts.relay===true});
   var best=null, next=messages;
   try {
     for (var n=0;n<(opts.single?1:3) && budget.left>0;n++) {
